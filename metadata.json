@@ -1,0 +1,6 @@
+{
+  "name": "Narcistos",
+  "description": "Stoic-Nietzschean philosophical gladiator sparring, study guide, and personal assistant app with Arena Rules, Word Judo tags, male/female accented voices, and age-gated edge.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

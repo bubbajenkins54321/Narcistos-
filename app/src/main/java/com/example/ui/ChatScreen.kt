@@ -1,0 +1,875 @@
+package com.example.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MilitaryTech
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.SportsKabaddi
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.ai.DialProfiles
+import com.example.data.ai.NarcistosMode
+import com.example.data.colosseum.MainNavigationTab
+import com.example.ui.colosseum.ColosseumDuelScreen
+import com.example.ui.colosseum.ColosseumScreen
+import com.example.ui.colosseum.CompactUserBadgePill
+import com.example.ui.theme.CrimsonAccent
+import com.example.ui.theme.CrimsonDim
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(viewModel: SparringViewModel) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    var inputText by rememberSaveable { mutableStateOf("") }
+    var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
+    var showAgeGateDialog by rememberSaveable { mutableStateOf(false) }
+    var micPermissionError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val micDeniedMsg = stringResource(R.string.error_mic_permission)
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            micPermissionError = null
+            viewModel.toggleVoiceListening()
+        } else {
+            micPermissionError = micDeniedMsg
+        }
+    }
+
+    val handleMicClick: () -> Unit = {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPermission) {
+            micPermissionError = null
+            viewModel.toggleVoiceListening()
+        } else {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val handleUnfilteredToggle: (Boolean) -> Unit = { enable ->
+        if (enable && !uiState.ageVerified18Plus) {
+            showAgeGateDialog = true
+        } else {
+            viewModel.setUnfilteredLanguage(enable)
+        }
+    }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(uiState.messages.size, uiState.aiTurnState) {
+        if (uiState.messages.isNotEmpty()) {
+            listState.animateScrollToItem(uiState.messages.lastIndex)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(ObsidianBg, Color(0xFF0E1118), ObsidianBg)
+                )
+            )
+    ) {
+        if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) {
+            if (uiState.activeDuel != null) {
+                ColosseumDuelScreen(
+                    duelState = uiState.activeDuel!!,
+                    profile = uiState.colosseumProfile,
+                    onSendArgument = viewModel::sendDuelArgument,
+                    onExitDuel = viewModel::exitDuel
+                )
+            } else {
+                ColosseumScreen(
+                    profile = uiState.colosseumProfile,
+                    onStartDuel = viewModel::startDuel,
+                    onSelectTier = viewModel::setColosseumTier,
+                    onSubmitAxiom = viewModel::submitAxiomChallenge,
+                    onUpdateUsername = viewModel::setColosseumUsername,
+                    onBackToChat = { viewModel.selectMainTab(MainNavigationTab.MENTOR_CHAT) },
+                    noticeText = uiState.axiomNotice,
+                    onDismissNotice = viewModel::dismissAxiomNotice
+                )
+            }
+        } else {
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    NarcistosTopBar(
+                        uiState = uiState,
+                        onSelectMainTab = viewModel::selectMainTab,
+                        onModeSelected = viewModel::setMode,
+                        onToggleUnfiltered = handleUnfilteredToggle,
+                        onOpenSettings = { showSettingsSheet = true },
+                        onStopSpeaking = viewModel::stopSpeaking
+                    )
+                },
+                bottomBar = {
+                    if (!uiState.isLockedOut) {
+                        ChatInputDock(
+                            inputText = inputText,
+                            onInputChange = { inputText = it },
+                            isEvaluating = uiState.aiTurnState is AiTurnState.Evaluating,
+                            isListening = uiState.voiceState.isListening,
+                            isSynthesizingVoice = uiState.voiceState.isSynthesizingVoice,
+                            isSpeaking = uiState.voiceState.isSpeaking,
+                            partialTranscript = uiState.voiceState.partialTranscript,
+                            onSend = {
+                                if (inputText.isNotBlank()) {
+                                    viewModel.sendMessage(inputText)
+                                    inputText = ""
+                                }
+                            },
+                            onMicTap = handleMicClick
+                        )
+                    }
+                }
+            ) { innerPadding ->
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    val isWideLayout = maxWidth >= 900.dp
+
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(max = 840.dp)
+                                .fillMaxHeight(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            val activeVoiceError = micPermissionError ?: uiState.voiceState.voiceError
+                            AnimatedVisibility(visible = activeVoiceError != null) {
+                                activeVoiceError?.let { err ->
+                                    InlineErrorBanner(
+                                        message = err,
+                                        onRetry = null,
+                                        onDismiss = {
+                                            micPermissionError = null
+                                            viewModel.clearVoiceError()
+                                        }
+                                    )
+                                }
+                            }
+
+                            val turnError = uiState.aiTurnState as? AiTurnState.Error
+                            AnimatedVisibility(visible = turnError != null) {
+                                turnError?.let { err ->
+                                    InlineErrorBanner(
+                                        message = err.message,
+                                        onRetry = viewModel::retryLastFailedMessage,
+                                        onDismiss = viewModel::dismissError
+                                    )
+                                }
+                            }
+
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .widthIn(max = 840.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                items(
+                                    items = uiState.messages,
+                                    key = { it.id }
+                                ) { message ->
+                                    MessageRow(message = message)
+                                }
+
+                                if (uiState.aiTurnState is AiTurnState.Evaluating) {
+                                    item(key = "evaluating_indicator") {
+                                        EvaluatingIndicatorCard()
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isWideLayout) {
+                            TacticalSidePane(
+                                uiState = uiState,
+                                onOpenSettings = { showSettingsSheet = true },
+                                modifier = Modifier
+                                    .width(300.dp)
+                                    .fillMaxHeight()
+                                    .padding(end = 16.dp, top = 16.dp, bottom = 16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = uiState.isLockedOut,
+            enter = fadeIn(animationSpec = tween(250)),
+            exit = fadeOut(animationSpec = tween(250))
+        ) {
+            LockoutOverlay(remainingSeconds = uiState.lockoutRemainingSeconds)
+        }
+
+        if (showSettingsSheet) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showSettingsSheet = false },
+                sheetState = sheetState,
+                containerColor = ObsidianSurface,
+                contentColor = TextPrimary
+            ) {
+                SettingsSheetContent(
+                    uiState = uiState,
+                    onModeSelected = viewModel::setMode,
+                    onDialChange = viewModel::setPersonalityDial,
+                    onRequestToggleUnfiltered = handleUnfilteredToggle,
+                    onAutoSpeakToggle = viewModel::setAutoSpeakEnabled,
+                    onVoicePresetSelected = viewModel::setVoicePreset,
+                    onVoiceSelected = viewModel::setPreferredVoiceName,
+                    onTestVoice = viewModel::testVoiceSample,
+                    onSelectColiseumTier = viewModel::setColiseumTier,
+                    onResetThread = {
+                        viewModel.resetSparringThread()
+                        showSettingsSheet = false
+                    },
+                    onClose = { showSettingsSheet = false }
+                )
+            }
+        }
+
+        if (showAgeGateDialog) {
+            AgeVerificationDialog(
+                onVerifyBirthYear = viewModel::verifyBirthYearAndEnableUnfiltered,
+                onDismiss = { showAgeGateDialog = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun NarcistosTopBar(
+    uiState: SparringUiState,
+    onSelectMainTab: (MainNavigationTab) -> Unit,
+    onModeSelected: (NarcistosMode) -> Unit,
+    onToggleUnfiltered: (Boolean) -> Unit,
+    onOpenSettings: () -> Unit,
+    onStopSpeaking: () -> Unit
+) {
+    val dialProfile = DialProfiles.forLevel(uiState.personalityDial)
+
+    Surface(
+        color = ObsidianSurface.copy(alpha = 0.96f),
+        tonalElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenSettings)
+                        .padding(vertical = 2.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_narcistos_emblem),
+                        contentDescription = stringResource(R.string.cd_narcistos_emblem),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .border(1.5.dp, CrimsonAccent.copy(alpha = 0.75f), CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Dial ${dialProfile.level}/10 • ${dialProfile.title}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompactUserBadgePill(
+                        profile = uiState.colosseumProfile,
+                        onClick = { onSelectMainTab(MainNavigationTab.COLOSSEUM) }
+                    )
+
+                    if (uiState.voiceState.isSpeaking || uiState.voiceState.isSynthesizingVoice) {
+                        IconButton(
+                            onClick = onStopSpeaking,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("stop_speaking_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Stop,
+                                contentDescription = stringResource(R.string.cd_stop_speaking),
+                                tint = CrimsonAccent
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("open_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = stringResource(R.string.cd_open_settings),
+                            tint = TextPrimary
+                        )
+                    }
+                }
+            }
+
+            // Main Navigation Tab Switcher: Mentor Sparring vs The Colosseum
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = { onSelectMainTab(MainNavigationTab.MENTOR_CHAT) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (uiState.currentMainTab == MainNavigationTab.MENTOR_CHAT) CrimsonDim else ObsidianBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.currentMainTab == MainNavigationTab.MENTOR_CHAT) CrimsonAccent else ObsidianBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tab_mentor_sparring")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Psychology,
+                            contentDescription = null,
+                            tint = if (uiState.currentMainTab == MainNavigationTab.MENTOR_CHAT) CrimsonAccent else TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "MENTOR SPARRING",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (uiState.currentMainTab == MainNavigationTab.MENTOR_CHAT) CrimsonAccent else TextSecondary
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { onSelectMainTab(MainNavigationTab.COLOSSEUM) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) CrimsonDim else ObsidianBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) CrimsonAccent else ObsidianBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tab_the_colosseum")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SportsKabaddi,
+                            contentDescription = null,
+                            tint = if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) CrimsonAccent else TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "THE COLOSSEUM",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) CrimsonAccent else TextSecondary
+                        )
+                        if (uiState.colosseumProfile.tier.isPaid) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = CrimsonAccent
+                            ) {
+                                Text(
+                                    text = "★",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Black,
+                                    color = ObsidianBg,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick Mode + Unfiltered Tone Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NarcistosMode.entries.forEach { mode ->
+                    val selected = uiState.mode == mode
+                    Surface(
+                        onClick = { onModeSelected(mode) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) CrimsonDim else ObsidianBg,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) CrimsonAccent else ObsidianBorder
+                        ),
+                        modifier = Modifier.testTag("top_mode_${mode.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = mode.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) CrimsonAccent else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { onToggleUnfiltered(!uiState.unfilteredLanguageEnabled) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (uiState.unfilteredLanguageEnabled) CrimsonDim else ObsidianBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.unfilteredLanguageEnabled) CrimsonAccent else ObsidianBorder
+                    ),
+                    modifier = Modifier.testTag("quick_unfiltered_chip")
+                ) {
+                    Text(
+                        text = if (uiState.unfilteredLanguageEnabled) {
+                            "Edge: Raw (18+)"
+                        } else {
+                            "Edge: Clean"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (uiState.unfilteredLanguageEnabled) CrimsonAccent else TextMuted,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            AxiomBanner(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+
+            HorizontalDivider(color = ObsidianBorder)
+        }
+    }
+}
+
+@Composable
+private fun ChatInputDock(
+    inputText: String,
+    onInputChange: (String) -> Unit,
+    isEvaluating: Boolean,
+    isListening: Boolean,
+    isSynthesizingVoice: Boolean,
+    isSpeaking: Boolean,
+    partialTranscript: String,
+    onSend: () -> Unit,
+    onMicTap: () -> Unit
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "voice_mic_pulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = if (isListening) 1.08f else 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(500),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "voice_mic_scale"
+    )
+
+    val voiceActive = isSpeaking || isSynthesizingVoice
+    val micBgColor = when {
+        isListening -> CrimsonAccent
+        voiceActive -> CrimsonDim
+        else -> ObsidianElevated
+    }
+    val micBorderColor = when {
+        isListening -> CrimsonAccent
+        voiceActive -> CrimsonAccent
+        else -> ObsidianBorder
+    }
+    val micIconTint = when {
+        isListening -> ObsidianBg
+        voiceActive -> CrimsonAccent
+        else -> CrimsonAccent
+    }
+
+    Surface(
+        color = ObsidianSurface,
+        border = BorderStroke(1.dp, ObsidianBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Live voice partial transcript feedback when listening
+            AnimatedVisibility(visible = isListening) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 840.dp)
+                        .padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.GraphicEq,
+                        contentDescription = null,
+                        tint = CrimsonAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (partialTranscript.isNotBlank()) "\"$partialTranscript\"" else "Listening… speak your premise",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CrimsonAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Input Dock Row: [Persistent Voice Icon Button] [OutlinedTextField] [Send Button]
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 840.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Persistent Voice Input Button
+                Surface(
+                    onClick = onMicTap,
+                    shape = CircleShape,
+                    color = micBgColor,
+                    border = BorderStroke(1.5.dp, micBorderColor),
+                    shadowElevation = if (isListening) 6.dp else 2.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .scale(pulseScale)
+                        .testTag("voice_mic_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = when {
+                                isListening -> Icons.Filled.Stop
+                                voiceActive -> Icons.Filled.GraphicEq
+                                else -> Icons.Filled.Mic
+                            },
+                            contentDescription = if (isListening) {
+                                stringResource(R.string.cd_mic_stop)
+                            } else {
+                                stringResource(R.string.cd_mic_start)
+                            },
+                            tint = micIconTint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                // OutlinedTextField for user messages
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = onInputChange,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.input_placeholder),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextMuted
+                        )
+                    },
+                    singleLine = false,
+                    maxLines = 4,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { onSend() }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CrimsonAccent,
+                        unfocusedBorderColor = ObsidianBorder,
+                        focusedContainerColor = ObsidianBg,
+                        unfocusedContainerColor = ObsidianBg,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = CrimsonAccent
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("premise_input_field")
+                )
+
+                // Send Button
+                Surface(
+                    onClick = onSend,
+                    enabled = inputText.isNotBlank() && !isEvaluating,
+                    shape = CircleShape,
+                    color = if (inputText.isNotBlank() && !isEvaluating) {
+                        CrimsonAccent
+                    } else {
+                        ObsidianElevated
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (inputText.isNotBlank() && !isEvaluating) CrimsonAccent else ObsidianBorder
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("send_argument_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = stringResource(R.string.cd_send_message),
+                            tint = if (inputText.isNotBlank() && !isEvaluating) {
+                                ObsidianBg
+                            } else {
+                                TextMuted
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EvaluatingIndicatorCard() {
+    val transition = rememberInfiniteTransition(label = "evaluating_pulse")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse_alpha"
+    )
+
+    Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, CrimsonAccent.copy(alpha = alpha * 0.6f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Psychology,
+                contentDescription = null,
+                tint = CrimsonAccent.copy(alpha = alpha),
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Evaluating gladiator input…",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun InlineErrorBanner(
+    message: String,
+    onRetry: (() -> Unit)?,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = CrimsonDim,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, CrimsonAccent.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            if (onRetry != null) {
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier.testTag("retry_error_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.retry_label),
+                        color = CrimsonAccent
+                    )
+                }
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.dismiss_label),
+                    tint = TextSecondary
+                )
+            }
+        }
+    }
+}

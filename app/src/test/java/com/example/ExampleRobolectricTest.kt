@@ -1,0 +1,301 @@
+package com.example
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.ai.ArenaStandingTier
+import com.example.data.ai.NarcistosMode
+import com.example.data.ai.computeArenaBehavioralHealth
+import com.example.data.local.MessageEntity
+import com.example.data.local.MessageRole
+import com.example.data.local.NarcistosDatabase
+import com.example.data.local.SparringRepository
+import com.example.data.local.UserPreferencesDataStore
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+    private lateinit var context: Context
+    private lateinit var database: NarcistosDatabase
+    private lateinit var repository: SparringRepository
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        database = Room.inMemoryDatabaseBuilder(context, NarcistosDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repository = SparringRepository(
+            dao = database.sparringDao(),
+            preferencesDataStore = UserPreferencesDataStore(context)
+        )
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Test
+    fun `app name matches Narcistos`() {
+        val appName = context.getString(R.string.app_name)
+        assertEquals("Narcistos", appName)
+    }
+
+    @Test
+    fun `arena rules lockout at level 10 persists 20 minutes and blocks reset`() = runTest {
+        repository.ensureInitialized()
+        val initialMessages = repository.messages.first()
+        assertEquals(1, initialMessages.size)
+        assertTrue(initialMessages.first().content.contains("philosophical gladiator"))
+
+        repository.updateBoundaryState(
+            arenaLevel = 10,
+            turnsAtLevel = 0,
+            triggerLockout = true
+        )
+
+        val lockedState = repository.getCurrentBoundaryState()
+        assertEquals(10, lockedState.arenaLevel)
+        val remainingSeconds = repository.computeRemainingLockoutSeconds(lockedState)
+        assertTrue(remainingSeconds in 1190..1200)
+
+        val resetAllowed = repository.resetSparringThread()
+        assertFalse(resetAllowed)
+
+        repository.clearExpiredLockout()
+        val afterExpiry = repository.getCurrentBoundaryState()
+        assertEquals(3, afterExpiry.arenaLevel)
+        assertEquals(0, repository.computeRemainingLockoutSeconds(afterExpiry))
+        assertEquals(2, repository.messages.first().size)
+    }
+
+    @Test
+    fun `unfiltered language switch requires age verification and supports mode switching`() = runTest {
+        // Cannot enable unfiltered edge before verifying age
+        repository.setUnfilteredLanguageEnabled(true)
+        var prefs = repository.preferences.first()
+        assertFalse(prefs.ageVerified18Plus)
+        assertFalse(prefs.unfilteredLanguageEnabled)
+
+        // After 18+ verification, user can toggle back and forth freely
+        repository.setAgeVerifiedAndEnableUnfiltered(verified = true, enableUnfiltered = true)
+        prefs = repository.preferences.first()
+        assertTrue(prefs.ageVerified18Plus)
+        assertTrue(prefs.unfilteredLanguageEnabled)
+
+        repository.setUnfilteredLanguageEnabled(false)
+        prefs = repository.preferences.first()
+        assertTrue(prefs.ageVerified18Plus)
+        assertFalse(prefs.unfilteredLanguageEnabled)
+
+        // Switching operating mode persists
+        repository.setMode(NarcistosMode.STUDY_GUIDE)
+        prefs = repository.preferences.first()
+        assertEquals(NarcistosMode.STUDY_GUIDE, prefs.mode)
+    }
+
+    @Test
+    fun `arena behavioral health reflects dialogue fallacies loops pivots and standing`() {
+        val openingHealth = computeArenaBehavioralHealth(
+            messages = listOf(
+                MessageEntity(role = MessageRole.NARCISTOS.name, content = "Opening", judoTechnique = "Arena Opening")
+            ),
+            arenaLevel = 1,
+            turnsAtLevel = 0
+        )
+        assertEquals(ArenaStandingTier.HONOR, openingHealth.standingTier)
+        assertEquals(100, openingHealth.logicalClarityPercent)
+        assertEquals(100, openingHealth.composurePercent)
+        assertFalse(openingHealth.stickyHoldActive)
+
+        val dialogue = listOf(
+            MessageEntity(role = MessageRole.NARCISTOS.name, content = "Opening", judoTechnique = "Arena Opening"),
+            MessageEntity(role = MessageRole.USER.name, content = "Everyone disagrees because you're biased."),
+            MessageEntity(
+                role = MessageRole.NARCISTOS.name,
+                content = "Ad hominem spotted.",
+                judoTechnique = "Premise Inversion",
+                fallaciesJson = "[\"Ad Hominem\",\"Strawman\"]",
+                isRepetition = true
+            ),
+            MessageEntity(role = MessageRole.USER.name, content = "Fair point, my premise assumed intent."),
+            MessageEntity(
+                role = MessageRole.NARCISTOS.name,
+                content = "Now we are sparring.",
+                judoTechnique = "Stoic Reset",
+                isDefiniteRedirect = true
+            )
+        )
+
+        val elevatedHealth = computeArenaBehavioralHealth(
+            messages = dialogue,
+            arenaLevel = 5,
+            turnsAtLevel = 1
+        )
+        assertEquals(ArenaStandingTier.FRICTION, elevatedHealth.standingTier)
+        assertEquals(2, elevatedHealth.userTurns)
+        assertEquals(2, elevatedHealth.fallaciesCaught)
+        assertEquals(1, elevatedHealth.circularLoops)
+        assertEquals(1, elevatedHealth.genuinePivots)
+        assertEquals(listOf("Strawman", "Ad Hominem"), elevatedHealth.recentFallacies)
+        assertTrue(elevatedHealth.stickyHoldActive)
+        assertTrue(elevatedHealth.logicalClarityPercent < 80)
+    }
+
+    @Test
+    fun `voice presets configure distinct natural studio neural voices across genders and accents`() {
+        val presets = com.example.data.ai.VoicePresets.all
+        assertTrue(presets.any { it.gender == com.example.data.ai.VoiceGender.MALE })
+        assertTrue(presets.any { it.gender == com.example.data.ai.VoiceGender.FEMALE })
+        assertTrue(presets.map { it.accentCode }.distinct().size >= 5)
+        assertEquals(presets.size, presets.map { it.geminiVoiceName }.distinct().size)
+        assertTrue(presets.all { it.geminiVoiceName.isNotBlank() && it.styleDirection.isNotBlank() })
+    }
+
+    @Test
+    fun `axiom banner has rich collection of stoic and nietzschean axioms`() {
+        val axioms = com.example.ui.Axioms.all
+        assertTrue(axioms.size >= 10)
+        assertTrue(axioms.any { it.authorOrTradition.contains("Nietzsche") })
+        assertTrue(axioms.any { it.authorOrTradition.contains("Marcus Aurelius") || it.authorOrTradition.contains("Stoic") })
+        assertTrue(axioms.all { it.quote.isNotBlank() && it.conceptTag.isNotBlank() })
+    }
+
+    @Test
+    fun `colosseum subscription tiers differentiate Failed Auxiliary and Mental Gladiators`() = runTest {
+        val freeTier = com.example.data.colosseum.SubscriptionTier.FAILED_AUXILIARY
+        val paidTier = com.example.data.colosseum.SubscriptionTier.MENTAL_GLADIATORS
+
+        assertFalse(freeTier.isPaid)
+        assertTrue(paidTier.isPaid)
+        assertEquals("Failed Auxiliary", freeTier.title)
+        assertEquals("Mental Gladiators", paidTier.title)
+        assertTrue(paidTier.badgeLabel.contains("MENTAL GLADIATOR"))
+
+        // Persistence test
+        repository.setColosseumTier(paidTier)
+        var profile = repository.colosseumProfile.first()
+        assertEquals(paidTier, profile.tier)
+        assertTrue(profile.badgeOfHonorText.contains("MENTAL GLADIATOR"))
+
+        repository.setColosseumTier(freeTier)
+        profile = repository.colosseumProfile.first()
+        assertEquals(freeTier, profile.tier)
+    }
+
+    @Test
+    fun `colosseum ranks span levels 1 through 20 culminating at Invictus with badge evolution`() {
+        assertEquals("Auxiliary Recruit", com.example.data.colosseum.ColosseumRanks.rankTitleForLevel(1))
+        assertEquals("Socratic Initiate", com.example.data.colosseum.ColosseumRanks.rankTitleForLevel(2))
+        assertEquals("Übermensch", com.example.data.colosseum.ColosseumRanks.rankTitleForLevel(19))
+        assertEquals("Invictus", com.example.data.colosseum.ColosseumRanks.rankTitleForLevel(20))
+
+        // Verify badge evolution across Level 1..20
+        assertEquals(
+            com.example.data.colosseum.BadgeEvolutionTier.AUXILIARY_BRONZE,
+            com.example.data.colosseum.BadgeEvolutionTier.forLevel(1)
+        )
+        assertEquals(
+            com.example.data.colosseum.BadgeEvolutionTier.VANGUARD_IRON,
+            com.example.data.colosseum.BadgeEvolutionTier.forLevel(5)
+        )
+        assertEquals(
+            com.example.data.colosseum.BadgeEvolutionTier.CENTURION_GOLD,
+            com.example.data.colosseum.BadgeEvolutionTier.forLevel(10)
+        )
+        assertEquals(
+            com.example.data.colosseum.BadgeEvolutionTier.LEGATE_CRIMSON,
+            com.example.data.colosseum.BadgeEvolutionTier.forLevel(15)
+        )
+        assertEquals(
+            com.example.data.colosseum.BadgeEvolutionTier.INVICTUS_CROWN,
+            com.example.data.colosseum.BadgeEvolutionTier.forLevel(20)
+        )
+
+        val invictusProfile = com.example.data.colosseum.ColosseumProfile(level = 20)
+        assertTrue(invictusProfile.isInvictus)
+        assertEquals("Invictus", invictusProfile.rankTitle)
+        assertEquals(1f, invictusProfile.overallRankProgress, 0.001f)
+
+        val recruitProfile = com.example.data.colosseum.ColosseumProfile(level = 1)
+        assertFalse(recruitProfile.isInvictus)
+        assertEquals("Auxiliary Recruit", recruitProfile.rankTitle)
+    }
+
+    @Test
+    fun `colosseum rooms include open chambers and paid VIP High Council`() {
+        val rooms = com.example.data.colosseum.ColosseumRooms.all
+        assertEquals(6, rooms.size)
+
+        val publicRooms = rooms.filter { !it.requiresPaidTier }
+        val vipRooms = rooms.filter { it.requiresPaidTier }
+
+        assertEquals(5, publicRooms.size)
+        assertEquals(1, vipRooms.size)
+        assertEquals("high_council_vip", vipRooms.first().id)
+        assertTrue(vipRooms.first().title.contains("High Council"))
+    }
+
+    @Test
+    fun `colosseum duel victory and sparring XP advance gladiator level toward Invictus`() = runTest {
+        val initialProfile = repository.colosseumProfile.first()
+        assertEquals(1, initialProfile.level)
+
+        // Record a duel win with 200 XP
+        repository.recordDuelOutcome(userWon = true, earnedXp = 200)
+        var updatedProfile = repository.colosseumProfile.first()
+
+        assertEquals(1, updatedProfile.wins)
+        assertEquals(0, updatedProfile.losses)
+        // 40 initial XP + 200 = 240 XP >= 150 required for Level 1, so level increases to 2
+        assertTrue(updatedProfile.level >= 2)
+        assertEquals(com.example.data.colosseum.ColosseumRanks.rankTitleForLevel(updatedProfile.level), updatedProfile.rankTitle)
+
+        // Award massive XP to verify Level 20 Invictus cap
+        repository.awardSparringXp(50_000)
+        updatedProfile = repository.colosseumProfile.first()
+        assertEquals(20, updatedProfile.level)
+        assertTrue(updatedProfile.isInvictus)
+        assertEquals("Invictus", updatedProfile.rankTitle)
+    }
+
+    @Test
+    fun `submitting axiom challenge requires paid tier and adds to board`() = runTest {
+        // Free tier (Failed Auxiliary) is rejected from submitting axioms
+        repository.setColosseumTier(com.example.data.colosseum.SubscriptionTier.FAILED_AUXILIARY)
+        val freeAxiomAdded = repository.addCustomAxiomChallenge(
+            axiom = "Consciousness is an epiphenomenon.",
+            authorName = "Gladiator_One",
+            authorLevel = 1
+        )
+        assertFalse(freeAxiomAdded)
+        assertEquals(0, repository.colosseumProfile.first().customAxioms.size)
+
+        // Paid tier (Mental Gladiators) can submit axioms for anyone to challenge
+        repository.setColosseumTier(com.example.data.colosseum.SubscriptionTier.MENTAL_GLADIATORS)
+        val paidAxiomAdded = repository.addCustomAxiomChallenge(
+            axiom = "Determinism obliterates moral guilt.",
+            authorName = "Marcus_Gladiator",
+            authorLevel = 5
+        )
+        assertTrue(paidAxiomAdded)
+
+        val profile = repository.colosseumProfile.first()
+        assertEquals(1, profile.customAxioms.size)
+        assertEquals("Determinism obliterates moral guilt.", profile.customAxioms.first().axiom)
+        assertEquals(com.example.data.colosseum.SubscriptionTier.MENTAL_GLADIATORS, profile.customAxioms.first().authorTier)
+    }
+}
