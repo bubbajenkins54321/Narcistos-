@@ -10,16 +10,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
@@ -32,133 +29,91 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.colosseum.BadgeEvolutionTier
 import com.example.data.colosseum.ColosseumProfile
 import com.example.data.colosseum.ColosseumRanks
 import com.example.ui.theme.CrimsonAccent
+import com.example.ui.theme.CrimsonGlow
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianElevated
-import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
-fun badgeIconForLevel(level: Int): ImageVector = when (BadgeEvolutionTier.forLevel(level)) {
-    BadgeEvolutionTier.AUXILIARY_BRONZE -> Icons.Filled.Shield
-    BadgeEvolutionTier.VANGUARD_IRON -> Icons.Filled.Bolt
-    BadgeEvolutionTier.CENTURION_GOLD -> Icons.Filled.MilitaryTech
-    BadgeEvolutionTier.LEGATE_CRIMSON -> Icons.Filled.LocalFireDepartment
-    BadgeEvolutionTier.INVICTUS_CROWN -> Icons.Filled.EmojiEvents
+fun badgeIconForLevel(level: Int): ImageVector {
+    return when {
+        level >= 20 -> Icons.Filled.EmojiEvents
+        level >= 15 -> Icons.Filled.Diamond
+        level >= 10 -> Icons.Filled.MilitaryTech
+        level >= 5 -> Icons.Filled.Shield
+        else -> Icons.Filled.Star
+    }
 }
 
-/**
- * Evolving emblem badge whose crest icon, border glow, color tier, and level pill
- * visually advance from Level 1 (Initiate Crest) through Level 20 (Invictus Crown).
- */
 @Composable
 fun UserProgressionCrest(
     level: Int,
     isPaidTier: Boolean,
-    size: Dp = 60.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp
 ) {
     val evolution = BadgeEvolutionTier.forLevel(level)
-    val icon = badgeIconForLevel(level)
     val ringColor = evolution.primaryColor
-    val bgBrush = Brush.radialGradient(
-        colors = listOf(
-            evolution.glowColor,
-            ObsidianElevated
-        )
-    )
+    val glowColor = evolution.glowColor
 
     Box(
         modifier = modifier
             .size(size)
-            .testTag("user_progression_crest"),
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowColor, ObsidianBg)
+                )
+            )
+            .border(
+                border = BorderStroke(
+                    width = evolution.borderWidthDp.dp,
+                    color = if (level >= 20) CrimsonGlow.copy(alpha = 0.9f) else ringColor
+                ),
+                shape = RoundedCornerShape(12.dp)
+            )
+            .testTag("user_progression_crest_lv_$level"),
         contentAlignment = Alignment.Center
     ) {
-        // Outer metallic/crimson evolved crest circle
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(bgBrush)
-                .border(
-                    width = evolution.borderWidthDp.dp,
-                    brush = Brush.linearGradient(
-                        colors = if (level >= 20) {
-                            listOf(ringColor, CrimsonAccent, ringColor)
-                        } else {
-                            listOf(ringColor, ringColor.copy(alpha = 0.45f))
-                        }
-                    ),
-                    shape = CircleShape
-                ),
-            contentAlignment = Alignment.Center
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Icon(
-                imageVector = icon,
-                contentDescription = "Level $level ${evolution.tierName}",
+                imageVector = badgeIconForLevel(level),
+                contentDescription = "Badge Crest Level $level",
                 tint = ringColor,
-                modifier = Modifier.size(size * 0.48f)
+                modifier = Modifier.size((size.value * 0.42f).dp)
             )
-        }
-
-        // Paid Mental Gladiator star crown at top-right if paid tier
-        if (isPaidTier) {
             Surface(
-                shape = CircleShape,
-                color = CrimsonAccent,
-                border = BorderStroke(1.5.dp, ObsidianBg),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 2.dp, y = (-2).dp)
-                    .size(20.dp)
+                shape = RoundedCornerShape(4.dp),
+                color = if (level >= 20) CrimsonAccent else ObsidianBg.copy(alpha = 0.85f)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Star,
-                        contentDescription = "Mental Gladiator Badge of Honor",
-                        tint = ObsidianBg,
-                        modifier = Modifier.size(12.dp)
-                    )
-                }
+                Text(
+                    text = if (level >= 20) "INVICTUS" else "LV.$level",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black,
+                    color = if (level >= 20) ObsidianBg else ringColor,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                )
             }
-        }
-
-        // Level pill anchored at bottom center of crest
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = if (level >= 20) ringColor else ObsidianBg,
-            border = BorderStroke(1.dp, ringColor),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .offset(y = 4.dp)
-        ) {
-            Text(
-                text = if (level >= 20) "INVICTUS" else "LV $level",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Black,
-                color = if (level >= 20) ObsidianBg else ringColor,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-            )
         }
     }
 }
 
-/**
- * Compact clickable profile badge shown in the main TopBar so the user's Level 1..20 rank,
- * evolved badge color, and Paid Honor status remain visible everywhere.
- */
 @Composable
 fun CompactUserBadgePill(
     profile: ColosseumProfile,
@@ -210,9 +165,6 @@ fun CompactUserBadgePill(
     }
 }
 
-/**
- * Visual 5-stage milestone stepper showing progression from Level 1 through Level 20 (Invictus).
- */
 @Composable
 fun LevelMilestoneTrack(
     currentLevel: Int,
@@ -313,9 +265,6 @@ fun LevelMilestoneTrack(
     }
 }
 
-/**
- * Evolved inline author badge tag used on Axiom cards and Duel turns.
- */
 @Composable
 fun InlineUserRankBadge(
     level: Int,
@@ -324,7 +273,6 @@ fun InlineUserRankBadge(
 ) {
     val evolution = BadgeEvolutionTier.forLevel(level)
     val rankTitle = ColosseumRanks.rankTitleForLevel(level)
-
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -354,7 +302,6 @@ fun InlineUserRankBadge(
                 )
             }
         }
-
         if (isPaidTier) {
             Surface(
                 shape = RoundedCornerShape(4.dp),

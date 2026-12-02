@@ -73,7 +73,7 @@ import com.example.data.ai.DialProfiles
 import com.example.data.ai.NarcistosMode
 import com.example.data.ai.VoicePresets
 import com.example.data.colosseum.SubscriptionTier
-import com.example.ui.coliseum.UserProgressionCrest
+import com.example.ui.colosseum.UserProgressionCrest
 import com.example.ui.theme.AmberFallacy
 import com.example.ui.theme.CobaltJudo
 import com.example.ui.theme.CrimsonAccent
@@ -250,7 +250,7 @@ fun SettingsSheetContent(
         }
 
         // Mental Gladiators Subscription & Rank Badge Card
-        val profile = uiState.coliseumProfile
+        val profile = uiState.colosseumProfile
         val isPaid = profile.tier.isPaid
         Surface(
             color = ObsidianElevated,

@@ -175,7 +175,7 @@ class SparringRepository(
 
     suspend fun setMode(mode: NarcistosMode) = preferencesDataStore.setMode(mode)
 
-    suspend fun setAutoSpeakEnabled(enabled: Boolean) = preferencesDataStore.setAutoSpeakEnabled(enabled)
+    suspend fun setAutoSpeakEnabled(enabled: Boolean) = preferencesDataStore.setAutoSpeakEnabled(enabled, Unit)
 
     suspend fun setVoicePresetId(presetId: String) = preferencesDataStore.setVoicePresetId(presetId)
 
@@ -187,11 +187,17 @@ class SparringRepository(
     suspend fun setUnfilteredLanguageEnabled(enabled: Boolean) =
         preferencesDataStore.setUnfilteredLanguageEnabled(enabled)
 
+    suspend fun setColosseumTier(tier: SubscriptionTier) =
+        preferencesDataStore.setColosseumTier(tier)
+
     suspend fun setColiseumTier(tier: SubscriptionTier) =
-        preferencesDataStore.setColiseumTier(tier)
+        setColosseumTier(tier)
+
+    suspend fun setColosseumUsername(username: String) =
+        preferencesDataStore.setColosseumUsername(username)
 
     suspend fun setColiseumUsername(username: String) =
-        preferencesDataStore.setColiseumUsername(username)
+        setColosseumUsername(username)
 
     suspend fun awardSparringXp(earnedXp: Int) =
         preferencesDataStore.awardSparringXp(earnedXp)

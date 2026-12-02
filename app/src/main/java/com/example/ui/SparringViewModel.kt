@@ -65,6 +65,9 @@ data class SparringUiState(
     val activeDuel: ColosseumDuelState? = null,
     val axiomNotice: String? = null
 ) {
+    val coliseumProfile: ColosseumProfile
+        get() = colosseumProfile
+
     val isLockedOut: Boolean
         get() = arenaRulesLevel >= 10 && lockoutRemainingSeconds > 0
 }
@@ -160,6 +163,10 @@ class SparringViewModel(
         }
     }
 
+    fun sendMessage(userText: String) {
+        submitUserMessage(userText)
+    }
+
     fun submitUserMessage(userText: String) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
@@ -223,10 +230,20 @@ class SparringViewModel(
         }
     }
 
+    fun retryLastFailedMessage() {
+        retryLastMessage()
+    }
+
     fun retryLastMessage() {
         val st = aiTurnState.value
         if (st is AiTurnState.Error) {
             submitUserMessage(st.failedInput)
+        }
+    }
+
+    fun dismissError() {
+        if (aiTurnState.value is AiTurnState.Error) {
+            aiTurnState.value = AiTurnState.Idle
         }
     }
 
@@ -248,6 +265,10 @@ class SparringViewModel(
         }
     }
 
+    fun setVoicePreset(presetId: String) {
+        setVoicePresetId(presetId)
+    }
+
     fun setVoicePresetId(presetId: String) {
         viewModelScope.launch {
             repository.setVoicePresetId(presetId)
@@ -265,6 +286,10 @@ class SparringViewModel(
         }
     }
 
+    fun verifyBirthYearAndEnableUnfiltered(yearStr: String): Boolean {
+        return verifyBirthYear(yearStr)
+    }
+
     fun verifyBirthYear(yearStr: String): Boolean {
         val year = yearStr.toIntOrNull() ?: return false
         val currentYear = Calendar.getInstance().get(Calendar.YEAR)
@@ -276,10 +301,18 @@ class SparringViewModel(
         return is18Plus
     }
 
+    fun setUnfilteredLanguage(enabled: Boolean) {
+        setUnfilteredLanguageEnabled(enabled)
+    }
+
     fun setUnfilteredLanguageEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setUnfilteredLanguageEnabled(enabled)
         }
+    }
+
+    fun testVoiceSample() {
+        testVoice()
     }
 
     fun testVoice() {
@@ -291,12 +324,32 @@ class SparringViewModel(
         )
     }
 
+    fun stopSpeaking() {
+        voiceEngine.bargeIn()
+    }
+
+    fun toggleVoiceListening() {
+        if (voiceEngine.state.value.isListening) {
+            voiceEngine.stopListening()
+        } else {
+            voiceEngine.startListening { text ->
+                if (text.isNotBlank()) {
+                    submitUserMessage(text)
+                }
+            }
+        }
+    }
+
     fun startVoiceRecording(context: Context) {
-        voiceEngine.startListening(context)
+        toggleVoiceListening()
     }
 
     fun stopVoiceRecording() {
         voiceEngine.stopListening()
+    }
+
+    fun clearVoiceError() {
+        voiceEngine.clearVoiceError()
     }
 
     fun resetSparringThread() {
@@ -310,9 +363,9 @@ class SparringViewModel(
         currentMainTab.value = tab
     }
 
-    fun setColiseumTier(tier: SubscriptionTier) {
+    fun setColosseumTier(tier: SubscriptionTier) {
         viewModelScope.launch {
-            repository.setColiseumTier(tier)
+            repository.setColosseumTier(tier)
             axiomNotice.value = if (tier.isPaid) {
                 "Honor unlocked: Mental Gladiators badge active. All rooms & axiom submissions enabled!"
             } else {
@@ -321,16 +374,20 @@ class SparringViewModel(
         }
     }
 
-    fun setColiseumUsername(username: String) {
+    fun setColiseumTier(tier: SubscriptionTier) = setColosseumTier(tier)
+
+    fun setColosseumUsername(username: String) {
         viewModelScope.launch {
-            repository.setColiseumUsername(username)
+            repository.setColosseumUsername(username)
         }
     }
+
+    fun setColiseumUsername(username: String) = setColosseumUsername(username)
 
     fun submitAxiomChallenge(axiomText: String): Boolean {
         val trimmed = axiomText.trim()
         if (trimmed.isEmpty()) return false
-        val profile = uiState.value.coliseumProfile
+        val profile = uiState.value.colosseumProfile
         if (!profile.tier.isPaid) {
             axiomNotice.value = "Failed Auxiliary cannot post axioms to the global Colosseum. Upgrade to Mental Gladiators to challenge the entire arena."
             return false
@@ -382,7 +439,7 @@ class SparringViewModel(
         val duel = activeDuel.value ?: return
         if (duel.isFinished || duel.isEvaluatingTurn) return
 
-        val profile = uiState.value.coliseumProfile
+        val profile = uiState.value.colosseumProfile
         val round = duel.currentRound
 
         activeDuel.value = duel.copy(isEvaluatingTurn = true)
