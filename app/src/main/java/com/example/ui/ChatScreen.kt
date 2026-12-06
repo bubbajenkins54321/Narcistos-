@@ -243,6 +243,15 @@ fun ChatScreen(viewModel: SparringViewModel) {
                                 .fillMaxHeight(),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            if (!isWideLayout) {
+                                ArenaRulesBanner(
+                                    health = uiState.behavioralHealth,
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                        .widthIn(max = 840.dp)
+                                )
+                            }
+
                             val activeVoiceError = micPermissionError ?: uiState.voiceState.voiceError
                             AnimatedVisibility(visible = activeVoiceError != null) {
                                 activeVoiceError?.let { err ->
@@ -332,7 +341,7 @@ fun ChatScreen(viewModel: SparringViewModel) {
                     onVoicePresetSelected = viewModel::setVoicePreset,
                     onVoiceSelected = viewModel::setPreferredVoiceName,
                     onTestVoice = viewModel::testVoiceSample,
-                    onSelectColiseumTier = viewModel::setColiseumTier,
+                    onSelectColosseumTier = viewModel::setColosseumTier,
                     onResetThread = {
                         viewModel.resetSparringThread()
                         showSettingsSheet = false

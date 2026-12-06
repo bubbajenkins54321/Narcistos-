@@ -213,7 +213,7 @@ fun SettingsSheetContent(
     onVoicePresetSelected: (String) -> Unit,
     onVoiceSelected: (String?) -> Unit,
     onTestVoice: () -> Unit,
-    onSelectColiseumTier: (SubscriptionTier) -> Unit,
+    onSelectColosseumTier: (SubscriptionTier) -> Unit,
     onResetThread: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -295,7 +295,7 @@ fun SettingsSheetContent(
                         checked = isPaid,
                         onCheckedChange = { checked ->
                             val newTier = if (checked) SubscriptionTier.MENTAL_GLADIATORS else SubscriptionTier.FAILED_AUXILIARY
-                            onSelectColiseumTier(newTier)
+                            onSelectColosseumTier(newTier)
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = ObsidianBg,

@@ -10,6 +10,7 @@ import com.example.data.ai.NarcistosAiClient
 import com.example.data.ai.NarcistosMode
 import com.example.data.ai.VoicePresets
 import com.example.data.ai.computeArenaBehavioralHealth
+import com.example.data.ai.evaluateArenaTransition
 import com.example.data.local.BoundaryStateEntity
 import com.example.data.local.MessageEntity
 import com.example.data.local.NarcistosDatabase
@@ -65,9 +66,6 @@ data class SparringUiState(
     val activeDuel: ColosseumDuelState? = null,
     val axiomNotice: String? = null
 ) {
-    val coliseumProfile: ColosseumProfile
-        get() = colosseumProfile
-
     val isLockedOut: Boolean
         get() = arenaRulesLevel >= 10 && lockoutRemainingSeconds > 0
 }
@@ -189,19 +187,17 @@ class SparringViewModel(
                     unfilteredLanguage = uiState.value.unfilteredLanguageEnabled
                 )
 
-                val newLevel = (currentBoundary.arenaLevel + result.arenaDelta).coerceIn(1, 10)
-                val newTurnsAtLevel = if (newLevel == currentBoundary.arenaLevel) {
-                    currentBoundary.turnsAtLevel + 1
-                } else {
-                    0
-                }
-
-                val triggerLockout = newLevel >= 10 && currentBoundary.arenaLevel >= 10
+                val transition = evaluateArenaTransition(
+                    currentLevel = currentBoundary.arenaLevel,
+                    turnsAtLevel = currentBoundary.turnsAtLevel,
+                    arenaDelta = result.arenaDelta,
+                    definiteRedirect = result.definiteRedirect
+                )
 
                 repository.updateBoundaryState(
-                    arenaLevel = newLevel,
-                    turnsAtLevel = newTurnsAtLevel,
-                    triggerLockout = triggerLockout
+                    arenaLevel = transition.newLevel,
+                    turnsAtLevel = transition.newTurnsAtLevel,
+                    triggerLockout = transition.triggerLockout
                 )
 
                 repository.appendNarcistosMessage(
@@ -211,8 +207,20 @@ class SparringViewModel(
                     fallacies = result.detectedFallacies,
                     isRepetition = result.isRepetition,
                     isDefiniteRedirect = result.definiteRedirect,
-                    heldSticky = false
+                    heldSticky = transition.heldSticky
                 )
+
+                if (!transition.triggerLockout) {
+                    val baseXp = when {
+                        result.definiteRedirect -> 35
+                        result.arenaDelta <= 0 -> 20
+                        else -> 0
+                    }
+                    if (baseXp > 0) {
+                        val multiplier = if (uiState.value.colosseumProfile.tier.isPaid) 2 else 1
+                        repository.awardSparringXp(baseXp * multiplier)
+                    }
+                }
 
                 if (uiState.value.autoSpeakEnabled) {
                     voiceEngine.speak(result.reply, uiState.value.preferredVoicePresetId, uiState.value.preferredVoiceName)
@@ -374,15 +382,11 @@ class SparringViewModel(
         }
     }
 
-    fun setColiseumTier(tier: SubscriptionTier) = setColosseumTier(tier)
-
     fun setColosseumUsername(username: String) {
         viewModelScope.launch {
             repository.setColosseumUsername(username)
         }
     }
-
-    fun setColiseumUsername(username: String) = setColosseumUsername(username)
 
     fun submitAxiomChallenge(axiomText: String): Boolean {
         val trimmed = axiomText.trim()

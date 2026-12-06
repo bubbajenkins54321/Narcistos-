@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -222,7 +223,7 @@ fun AxiomBanner(
             IconButton(
                 onClick = cycleToNext,
                 modifier = Modifier
-                    .size(36.dp)
+                    .minimumInteractiveComponentSize()
                     .testTag("axiom_cycle_button")
             ) {
                 Icon(

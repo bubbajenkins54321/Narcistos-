@@ -1,6 +1,7 @@
 package com.example.data.ai
 
 import android.util.Log
+import com.example.BuildConfig
 import com.example.data.local.MessageEntity
 import com.example.data.local.MessageRole
 import com.google.firebase.Firebase
@@ -8,6 +9,7 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -17,7 +19,11 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
-class NarcistosAiClient {
+class NarcistosAiClient(
+    private val edenAiCaller: (suspend (String) -> String?)? = null,
+    private val openRouterCaller: (suspend (String) -> String?)? = null,
+    private val geminiCaller: (suspend (String) -> String?)? = null
+) {
 
     private val responseSchema = Schema.obj(
         properties = mapOf(
@@ -103,89 +109,158 @@ class NarcistosAiClient {
             append("Respond in the active mode, apply Word Judo or study/assistant rigor, adjust arena_delta, and return strictly valid JSON matching the requested schema keys (arena_delta, definite_redirect, detected_fallacies, is_repetition, judo_technique, steelman, reply).")
         }
 
-        // Try OpenRouter Free Model first, with Gemini fallback
-        var rawJson: String? = null
+        // 1. Primary provider: EdenAI
         try {
-            rawJson = withTimeout(45_000L) {
-                callOpenRouterFreeModel(promptText)
+            val edenRaw = withTimeout(45_000L) {
+                edenAiCaller?.invoke(promptText) ?: callEdenAiModel(promptText)
             }
+            if (!edenRaw.isNullOrBlank()) {
+                return parseTurnResult(edenRaw)
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.w(TAG, "OpenRouter evaluation failed, falling back to Gemini model", e)
+            Log.w(TAG, "EdenAI primary evaluation failed, falling back to OpenRouter", e)
         }
 
-        // Fallback to Gemini if OpenRouter returned null or failed
-        if (rawJson.isNullOrBlank()) {
-            try {
-                val response = withTimeout(60_000L) {
-                    geminiModel.generateContent(promptText)
-                }
-                rawJson = response.text
-            } catch (e: Exception) {
-                Log.e(TAG, "Gemini fallback model also failed", e)
-                throw e
+        // 2. Secondary fallback: OpenRouter
+        try {
+            val openRouterRaw = withTimeout(45_000L) {
+                openRouterCaller?.invoke(promptText) ?: callOpenRouterFreeModel(promptText)
             }
+            if (!openRouterRaw.isNullOrBlank()) {
+                return parseTurnResult(openRouterRaw)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "OpenRouter fallback evaluation failed, falling back to Gemini", e)
         }
 
-        val finalJsonText = rawJson ?: throw IllegalStateException("Both OpenRouter and Gemini fallback returned empty responses.")
-        return parseTurnResult(finalJsonText)
+        // 3. Tertiary fallback: Gemini via Firebase AI Logic
+        return try {
+            val geminiRaw = withTimeout(60_000L) {
+                geminiCaller?.invoke(promptText) ?: geminiModel.generateContent(promptText).text
+            }
+            val finalJsonText = geminiRaw?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("EdenAI, OpenRouter, and Gemini fallback all returned empty responses.")
+            parseTurnResult(finalJsonText)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini 3rd fallback model also failed", e)
+            throw e
+        }
     }
 
-    private suspend fun callOpenRouterFreeModel(prompt: String): String? = withContext(Dispatchers.IO) {
-        val apiKey = runCatching {
-            android.os.Build.VERSION.SDK_INT
-            ""
-        }.getOrDefault("")
+    private suspend fun callEdenAiModel(prompt: String): String? {
+        val apiKey = BuildConfig.EDENAI_API_KEY.trim()
+        if (apiKey.isBlank() || apiKey == EDENAI_KEY_PLACEHOLDER) {
+            Log.i(TAG, "EDENAI_API_KEY not configured; falling back to OpenRouter.")
+            return null
+        }
 
-        val url = URL("https://openrouter.ai/api/v1/chat/completions")
+        return callOpenAiCompatibleChat(
+            providerName = "EdenAI",
+            endpointUrl = EDENAI_CHAT_URL,
+            apiKey = apiKey,
+            modelName = EDENAI_DEFAULT_MODEL,
+            prompt = prompt
+        )
+    }
+
+    private suspend fun callOpenRouterFreeModel(prompt: String): String? {
+        val apiKey = BuildConfig.OPENROUTER_API_KEY.trim()
+        if (apiKey.isBlank() || apiKey == OPENROUTER_KEY_PLACEHOLDER) {
+            Log.i(TAG, "OPENROUTER_API_KEY not configured; falling back to Firebase AI Logic (Gemini).")
+            return null
+        }
+
+        return callOpenAiCompatibleChat(
+            providerName = "OpenRouter",
+            endpointUrl = OPENROUTER_CHAT_URL,
+            apiKey = apiKey,
+            modelName = OPENROUTER_DEFAULT_MODEL,
+            prompt = prompt,
+            extraHeaders = mapOf(
+                "HTTP-Referer" to "https://ai.studio",
+                "X-Title" to "Narcistos Philosophical Arena"
+            )
+        )
+    }
+
+    private suspend fun callOpenAiCompatibleChat(
+        providerName: String,
+        endpointUrl: String,
+        apiKey: String,
+        modelName: String,
+        prompt: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): String? = withContext(Dispatchers.IO) {
+        val url = URL(endpointUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json")
-            if (apiKey.isNotBlank()) {
-                setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            extraHeaders.forEach { (header, value) ->
+                setRequestProperty(header, value)
             }
-            setRequestProperty("HTTP-Referer", "https://ai.studio")
-            setRequestProperty("X-Title", "Narcistos Philosophical Arena")
             doOutput = true
             connectTimeout = 15_000
             readTimeout = 30_000
         }
 
-        val body = JSONObject().apply {
-            put("model", "deepseek/deepseek-chat:free")
-            put("temperature", 0.8)
-            put("response_format", JSONObject().put("type", "json_object"))
-            put("messages", JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", SYSTEM_INSTRUCTION))
-                put(JSONObject().put("role", "user").put("content", prompt))
-            })
-        }
+        try {
+            val body = JSONObject().apply {
+                put("model", modelName)
+                put("temperature", 0.8)
+                put("response_format", JSONObject().put("type", "json_object"))
+                put("messages", JSONArray().apply {
+                    put(JSONObject().put("role", "system").put("content", SYSTEM_INSTRUCTION))
+                    put(JSONObject().put("role", "user").put("content", prompt))
+                })
+            }
 
-        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-            writer.write(body.toString())
-            writer.flush()
-        }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(body.toString())
+                writer.flush()
+            }
 
-        val responseCode = conn.responseCode
-        if (responseCode !in 200..299) {
-            val errStream = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "No error stream"
-            Log.w(TAG, "OpenRouter returned HTTP $responseCode: $errStream")
-            return@withContext null
-        }
+            val responseCode = conn.responseCode
+            if (responseCode !in 200..299) {
+                val errStream = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "No error stream"
+                Log.w(TAG, "$providerName returned HTTP $responseCode: $errStream")
+                return@withContext null
+            }
 
-        val respString = conn.inputStream.bufferedReader().use { it.readText() }
+            val respString = conn.inputStream.bufferedReader().use { it.readText() }
+            return@withContext extractChatCompletionContent(respString)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun extractChatCompletionContent(respString: String): String? {
         val root = JSONObject(respString)
-        val choices = root.optJSONArray("choices") ?: return@withContext null
-        if (choices.length() == 0) return@withContext null
-        val message = choices.getJSONObject(0).optJSONObject("message") ?: return@withContext null
-        return@withContext message.optString("content", null)
+        val choices = root.optJSONArray("choices") ?: return null
+        if (choices.length() == 0) return null
+        val message = choices.getJSONObject(0).optJSONObject("message") ?: return null
+        return message.optString("content", null)?.takeIf { it.isNotBlank() }
     }
 
     private fun parseTurnResult(rawJson: String): NarcistosTurnResult {
-        val cleanText = rawJson.trim()
+        val stripped = rawJson.trim()
             .removePrefix("```json")
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
+        val startIdx = stripped.indexOf('{')
+        val endIdx = stripped.lastIndexOf('}')
+        val cleanText = if (startIdx >= 0 && endIdx > startIdx) {
+            stripped.substring(startIdx, endIdx + 1)
+        } else {
+            stripped
+        }
 
         val json = JSONObject(cleanText)
         val delta = json.optInt("arena_delta", 0).coerceIn(-2, 3)
@@ -222,6 +297,13 @@ class NarcistosAiClient {
 
     companion object {
         private const val TAG = "NarcistosAiClient"
+        private const val EDENAI_CHAT_URL = "https://api.edenai.run/v3/chat/completions"
+        private const val EDENAI_DEFAULT_MODEL = "openai/gpt-4o-mini"
+        private const val EDENAI_KEY_PLACEHOLDER = "EDENAI_API_KEY_DEFAULT_VALUE"
+
+        private const val OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
+        private const val OPENROUTER_DEFAULT_MODEL = "deepseek/deepseek-chat:free"
+        private const val OPENROUTER_KEY_PLACEHOLDER = "OPENROUTER_API_KEY_DEFAULT_VALUE"
 
         private val SYSTEM_INSTRUCTION = """
 You are "Narcistos," a cynical, humorous, sarcastic, Stoic-Nietzschean mentor and sparring partner.
@@ -246,6 +328,16 @@ ARENA RULES SCALE (1 to 10):
 
 HYSTERESIS & REDIRECT RULE:
 - Set `definite_redirect = true` ONLY if the gladiator explicitly concedes a dismantled point, owns up to a fallacy, or genuinely pivots from hostility into sincere inquiry.
+
+OUTPUT FORMAT (STRICT JSON OBJECT ONLY):
+Return ONLY a valid JSON object with keys:
+- "arena_delta": integer (-2 to 3)
+- "definite_redirect": boolean
+- "detected_fallacies": array of strings
+- "is_repetition": boolean
+- "judo_technique": string (1 to 3 words)
+- "steelman": string or null
+- "reply": string
         """.trimIndent()
     }
 }

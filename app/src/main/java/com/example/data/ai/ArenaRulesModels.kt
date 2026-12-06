@@ -129,3 +129,40 @@ fun computeArenaBehavioralHealth(
         lastMoveLabel = lastMoveLabel
     )
 }
+
+data class ArenaTransitionOutcome(
+    val newLevel: Int,
+    val newTurnsAtLevel: Int,
+    val heldSticky: Boolean,
+    val triggerLockout: Boolean
+)
+
+fun evaluateArenaTransition(
+    currentLevel: Int,
+    turnsAtLevel: Int,
+    arenaDelta: Int,
+    definiteRedirect: Boolean
+): ArenaTransitionOutcome {
+    val clampedCurrent = currentLevel.coerceIn(1, 10)
+    val clampedTurns = turnsAtLevel.coerceAtLeast(0)
+    val proposedLevel = (clampedCurrent + arenaDelta).coerceIn(1, 10)
+
+    val shouldHoldSticky = clampedCurrent in 2..9 &&
+        proposedLevel < clampedCurrent &&
+        !definiteRedirect &&
+        clampedTurns < 1
+
+    val finalLevel = if (shouldHoldSticky) clampedCurrent else proposedLevel
+    val finalTurns = if (finalLevel == clampedCurrent) {
+        clampedTurns + 1
+    } else {
+        0
+    }
+
+    return ArenaTransitionOutcome(
+        newLevel = finalLevel,
+        newTurnsAtLevel = finalTurns,
+        heldSticky = shouldHoldSticky,
+        triggerLockout = finalLevel >= 10
+    )
+}

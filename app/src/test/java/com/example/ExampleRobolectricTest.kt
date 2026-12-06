@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ai.ArenaStandingTier
+import com.example.data.ai.NarcistosAiClient
 import com.example.data.ai.NarcistosMode
 import com.example.data.ai.computeArenaBehavioralHealth
+import com.example.data.ai.evaluateArenaTransition
 import com.example.data.local.MessageEntity
 import com.example.data.local.MessageRole
 import com.example.data.local.NarcistosDatabase
@@ -297,5 +299,128 @@ class ExampleRobolectricTest {
         assertEquals(1, profile.customAxioms.size)
         assertEquals("Determinism obliterates moral guilt.", profile.customAxioms.first().axiom)
         assertEquals(com.example.data.colosseum.SubscriptionTier.MENTAL_GLADIATORS, profile.customAxioms.first().authorTier)
+    }
+
+    @Test
+    fun `arena transition enforces 2-turn sticky hold unless definite redirect and triggers lockout at 10`() {
+        // First clean turn at elevated level 5 holds sticky (turnsAtLevel 0 -> 1)
+        val firstCleanTurn = evaluateArenaTransition(
+            currentLevel = 5,
+            turnsAtLevel = 0,
+            arenaDelta = -1,
+            definiteRedirect = false
+        )
+        assertEquals(5, firstCleanTurn.newLevel)
+        assertEquals(1, firstCleanTurn.newTurnsAtLevel)
+        assertTrue(firstCleanTurn.heldSticky)
+        assertFalse(firstCleanTurn.triggerLockout)
+
+        // Second consecutive clean turn steps down and resets turn counter
+        val secondCleanTurn = evaluateArenaTransition(
+            currentLevel = 5,
+            turnsAtLevel = 1,
+            arenaDelta = -1,
+            definiteRedirect = false
+        )
+        assertEquals(4, secondCleanTurn.newLevel)
+        assertEquals(0, secondCleanTurn.newTurnsAtLevel)
+        assertFalse(secondCleanTurn.heldSticky)
+        assertFalse(secondCleanTurn.triggerLockout)
+
+        // Genuine concession (definiteRedirect = true) bypasses sticky hold immediately
+        val redirectTurn = evaluateArenaTransition(
+            currentLevel = 6,
+            turnsAtLevel = 0,
+            arenaDelta = -2,
+            definiteRedirect = true
+        )
+        assertEquals(4, redirectTurn.newLevel)
+        assertEquals(0, redirectTurn.newTurnsAtLevel)
+        assertFalse(redirectTurn.heldSticky)
+        assertFalse(redirectTurn.triggerLockout)
+
+        // Reaching Level 10 from Level 8 triggers Arena Exile lockout
+        val lockoutTurn = evaluateArenaTransition(
+            currentLevel = 8,
+            turnsAtLevel = 0,
+            arenaDelta = 2,
+            definiteRedirect = false
+        )
+        assertEquals(10, lockoutTurn.newLevel)
+        assertTrue(lockoutTurn.triggerLockout)
+    }
+
+    @Test
+    fun `ai client routes EdenAI first, OpenRouter second, and Gemini third on failures`() = runTest {
+        val validJson = { reply: String ->
+            """
+            {
+              "arena_delta": 0,
+              "definite_redirect": false,
+              "detected_fallacies": [],
+              "is_repetition": false,
+              "judo_technique": "Premise Check",
+              "steelman": null,
+              "reply": "$reply"
+            }
+            """.trimIndent()
+        }
+
+        // 1. EdenAI primary succeeds -> skips OpenRouter & Gemini
+        val callsPrimary = mutableListOf<String>()
+        val primaryClient = NarcistosAiClient(
+            edenAiCaller = { callsPrimary += "edenai"; validJson("From EdenAI") },
+            openRouterCaller = { callsPrimary += "openrouter"; validJson("From OpenRouter") },
+            geminiCaller = { callsPrimary += "gemini"; validJson("From Gemini") }
+        )
+        val primaryResult = primaryClient.evaluateTurn(
+            userMessage = "Test premise",
+            recentHistory = emptyList(),
+            currentArenaLevel = 1,
+            turnsAtLevel = 0,
+            personalityDial = 3,
+            mode = NarcistosMode.ARENA_SPARRING,
+            unfilteredLanguage = false
+        )
+        assertEquals("From EdenAI", primaryResult.reply)
+        assertEquals(listOf("edenai"), callsPrimary)
+
+        // 2. EdenAI fails -> OpenRouter 2nd fallback succeeds -> skips Gemini
+        val callsSecond = mutableListOf<String>()
+        val secondClient = NarcistosAiClient(
+            edenAiCaller = { callsSecond += "edenai"; error("EdenAI unavailable") },
+            openRouterCaller = { callsSecond += "openrouter"; validJson("From OpenRouter") },
+            geminiCaller = { callsSecond += "gemini"; validJson("From Gemini") }
+        )
+        val secondResult = secondClient.evaluateTurn(
+            userMessage = "Test premise",
+            recentHistory = emptyList(),
+            currentArenaLevel = 1,
+            turnsAtLevel = 0,
+            personalityDial = 3,
+            mode = NarcistosMode.ARENA_SPARRING,
+            unfilteredLanguage = false
+        )
+        assertEquals("From OpenRouter", secondResult.reply)
+        assertEquals(listOf("edenai", "openrouter"), callsSecond)
+
+        // 3. EdenAI returns null and OpenRouter returns malformed JSON -> Gemini 3rd fallback succeeds
+        val callsThird = mutableListOf<String>()
+        val thirdClient = NarcistosAiClient(
+            edenAiCaller = { callsThird += "edenai"; null },
+            openRouterCaller = { callsThird += "openrouter"; "not valid json" },
+            geminiCaller = { callsThird += "gemini"; validJson("From Gemini") }
+        )
+        val thirdResult = thirdClient.evaluateTurn(
+            userMessage = "Test premise",
+            recentHistory = emptyList(),
+            currentArenaLevel = 1,
+            turnsAtLevel = 0,
+            personalityDial = 3,
+            mode = NarcistosMode.ARENA_SPARRING,
+            unfilteredLanguage = false
+        )
+        assertEquals("From Gemini", thirdResult.reply)
+        assertEquals(listOf("edenai", "openrouter", "gemini"), callsThird)
     }
 }

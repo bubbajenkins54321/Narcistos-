@@ -112,11 +112,7 @@ class UserPreferencesDataStore(private val context: Context) {
         }
     }
 
-    fun setAutoSpeakEnabled(enabled: Boolean) {
-        // synchronously start edit
-    }
-
-    suspend fun setAutoSpeakEnabled(enabled: Boolean, dummy: Unit = Unit) {
+    suspend fun setAutoSpeakEnabled(enabled: Boolean) {
         context.narcistosPrefs.edit { prefs ->
             prefs[Keys.AUTO_SPEAK] = enabled
         }
@@ -159,16 +155,12 @@ class UserPreferencesDataStore(private val context: Context) {
         }
     }
 
-    suspend fun setColiseumTier(tier: SubscriptionTier) = setColosseumTier(tier)
-
     suspend fun setColosseumUsername(username: String) {
         val clean = username.trim().take(20).ifBlank { "Gladiator_Alpha" }
         context.narcistosPrefs.edit { prefs ->
             prefs[Keys.COLOSSEUM_USERNAME] = clean
         }
     }
-
-    suspend fun setColiseumUsername(username: String) = setColosseumUsername(username)
 
     suspend fun awardSparringXp(earnedXp: Int) {
         if (earnedXp <= 0) return
