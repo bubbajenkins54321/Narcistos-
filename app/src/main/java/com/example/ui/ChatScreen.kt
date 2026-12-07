@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +15,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,6 +58,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsKabaddi
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
@@ -71,6 +77,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +99,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.ai.DialProfiles
@@ -115,9 +125,29 @@ import com.example.ui.theme.TextSecondary
 fun ChatScreen(viewModel: SparringViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPlayPurchases()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val subscribeAction: () -> Unit = {
+        context.findActivity()?.let { activity ->
+            viewModel.subscribeMentalGladiators(activity)
+        }
+    }
 
     var inputText by rememberSaveable { mutableStateOf("") }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
+    var showArenaRulesModal by rememberSaveable { mutableStateOf(false) }
     var showAgeGateDialog by rememberSaveable { mutableStateOf(false) }
     var micPermissionError by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -181,8 +211,11 @@ fun ChatScreen(viewModel: SparringViewModel) {
             } else {
                 ColosseumScreen(
                     profile = uiState.colosseumProfile,
+                    billingState = uiState.billingState,
                     onStartDuel = viewModel::startDuel,
-                    onSelectTier = viewModel::setColosseumTier,
+                    onSubscribeMentalGladiators = subscribeAction,
+                    onRestorePurchases = viewModel::restorePlayPurchases,
+                    onManageSubscription = { viewModel.openManageSubscription(context) },
                     onSubmitAxiom = viewModel::submitAxiomChallenge,
                     onUpdateUsername = viewModel::setColosseumUsername,
                     onBackToChat = { viewModel.selectMainTab(MainNavigationTab.MENTOR_CHAT) },
@@ -200,6 +233,7 @@ fun ChatScreen(viewModel: SparringViewModel) {
                         onSelectMainTab = viewModel::selectMainTab,
                         onModeSelected = viewModel::setMode,
                         onToggleUnfiltered = handleUnfilteredToggle,
+                        onOpenArenaRules = { showArenaRulesModal = true },
                         onOpenSettings = { showSettingsSheet = true },
                         onStopSpeaking = viewModel::stopSpeaking
                     )
@@ -246,6 +280,7 @@ fun ChatScreen(viewModel: SparringViewModel) {
                             if (!isWideLayout) {
                                 ArenaRulesBanner(
                                     health = uiState.behavioralHealth,
+                                    onOpenRulesModal = { showArenaRulesModal = true },
                                     modifier = Modifier
                                         .padding(horizontal = 16.dp, vertical = 8.dp)
                                         .widthIn(max = 840.dp)
@@ -305,6 +340,7 @@ fun ChatScreen(viewModel: SparringViewModel) {
                             TacticalSidePane(
                                 uiState = uiState,
                                 onOpenSettings = { showSettingsSheet = true },
+                                onOpenRulesModal = { showArenaRulesModal = true },
                                 modifier = Modifier
                                     .width(300.dp)
                                     .fillMaxHeight()
@@ -314,6 +350,23 @@ fun ChatScreen(viewModel: SparringViewModel) {
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showArenaRulesModal && !uiState.isLockedOut,
+            enter = fadeIn(animationSpec = tween(220)) + scaleIn(
+                initialScale = 0.94f,
+                animationSpec = tween(220)
+            ),
+            exit = fadeOut(animationSpec = tween(180)) + scaleOut(
+                targetScale = 0.96f,
+                animationSpec = tween(180)
+            )
+        ) {
+            RulesOfTheArenaModal(
+                uiState = uiState,
+                onDismiss = { showArenaRulesModal = false }
+            )
         }
 
         AnimatedVisibility(
@@ -341,7 +394,9 @@ fun ChatScreen(viewModel: SparringViewModel) {
                     onVoicePresetSelected = viewModel::setVoicePreset,
                     onVoiceSelected = viewModel::setPreferredVoiceName,
                     onTestVoice = viewModel::testVoiceSample,
-                    onSelectColosseumTier = viewModel::setColosseumTier,
+                    onSubscribeMentalGladiators = subscribeAction,
+                    onRestorePurchases = viewModel::restorePlayPurchases,
+                    onManageSubscription = { viewModel.openManageSubscription(context) },
                     onResetThread = {
                         viewModel.resetSparringThread()
                         showSettingsSheet = false
@@ -366,10 +421,12 @@ private fun NarcistosTopBar(
     onSelectMainTab: (MainNavigationTab) -> Unit,
     onModeSelected: (NarcistosMode) -> Unit,
     onToggleUnfiltered: (Boolean) -> Unit,
+    onOpenArenaRules: () -> Unit,
     onOpenSettings: () -> Unit,
     onStopSpeaking: () -> Unit
 ) {
     val dialProfile = DialProfiles.forLevel(uiState.personalityDial)
+    val arenaTint = arenaAccentColor(uiState.arenaRulesLevel)
 
     Surface(
         color = ObsidianSurface.copy(alpha = 0.96f),
@@ -425,7 +482,7 @@ private fun NarcistosTopBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     CompactUserBadgePill(
                         profile = uiState.colosseumProfile,
@@ -445,6 +502,19 @@ private fun NarcistosTopBar(
                                 tint = CrimsonAccent
                             )
                         }
+                    }
+
+                    IconButton(
+                        onClick = onOpenArenaRules,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("open_arena_rules_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = stringResource(R.string.cd_open_rules_modal),
+                            tint = arenaTint
+                        )
                     }
 
                     IconButton(
@@ -881,4 +951,10 @@ private fun InlineErrorBanner(
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

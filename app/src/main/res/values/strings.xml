@@ -53,4 +53,15 @@
     <string name="btn_enter_match">Enter 1-on-1 Match</string>
     <string name="btn_challenge_axiom">Challenge Axiom</string>
     <string name="cd_voice_input">Voice input</string>
+    <string name="billing_subscribe_cta">Subscribe via Google Play</string>
+    <string name="billing_restore_cta">Restore Purchases</string>
+    <string name="billing_manage_cta">Manage Subscription</string>
+    <string name="billing_pending_label">Payment Pending…</string>
+    <string name="billing_active_badge">ACTIVE</string>
+    <string name="billing_free_badge">FREE TIER</string>
+    <string name="rules_modal_title">RULES OF THE ARENA</string>
+    <string name="rules_modal_subtitle">FAFO Boundary Guidelines &amp; Philosophical Constraints</string>
+    <string name="rules_modal_dismiss_cta">Return to the Sand</string>
+    <string name="cd_open_rules_modal">Open Rules of the Arena modal</string>
+    <string name="cd_close_rules_modal">Close Rules of the Arena modal</string>
 </resources>

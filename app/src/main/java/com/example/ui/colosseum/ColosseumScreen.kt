@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.billing.BillingUiState
 import com.example.data.colosseum.AxiomChallenge
 import com.example.data.colosseum.BadgeEvolutionTier
 import com.example.data.colosseum.ColosseumProfile
@@ -96,8 +97,11 @@ private enum class ColosseumLobbySubTab(val title: String) {
 @Composable
 fun ColosseumScreen(
     profile: ColosseumProfile,
+    billingState: BillingUiState = BillingUiState(),
     onStartDuel: (ColosseumRoom, String?) -> Unit,
-    onSelectTier: (SubscriptionTier) -> Unit,
+    onSubscribeMentalGladiators: () -> Unit = {},
+    onRestorePurchases: () -> Unit = {},
+    onManageSubscription: () -> Unit = {},
     onSubmitAxiom: (String) -> Boolean,
     onUpdateUsername: (String) -> Unit,
     onBackToChat: () -> Unit,
@@ -279,10 +283,10 @@ fun ColosseumScreen(
         if (showTierDialog) {
             SubscriptionTierDialog(
                 currentTier = profile.tier,
-                onSelectTier = {
-                    onSelectTier(it)
-                    showTierDialog = false
-                },
+                billingState = billingState,
+                onSubscribe = onSubscribeMentalGladiators,
+                onRestorePurchases = onRestorePurchases,
+                onManageSubscription = onManageSubscription,
                 onDismiss = { showTierDialog = false }
             )
         }
@@ -1079,9 +1083,13 @@ private fun RankLadderItem(
 @Composable
 private fun SubscriptionTierDialog(
     currentTier: SubscriptionTier,
-    onSelectTier: (SubscriptionTier) -> Unit,
+    billingState: BillingUiState,
+    onSubscribe: () -> Unit,
+    onRestorePurchases: () -> Unit,
+    onManageSubscription: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isPaid = currentTier == SubscriptionTier.MENTAL_GLADIATORS
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = ObsidianSurface,
@@ -1094,19 +1102,20 @@ private fun SubscriptionTierDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (currentTier == SubscriptionTier.MENTAL_GLADIATORS) CrimsonDim else ObsidianBg,
+                    color = if (isPaid) CrimsonDim else ObsidianBg,
                     border = BorderStroke(
                         1.5.dp,
-                        if (currentTier == SubscriptionTier.MENTAL_GLADIATORS) CrimsonAccent else ObsidianBorder
+                        if (isPaid) CrimsonAccent else ObsidianBorder
                     ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelectTier(SubscriptionTier.MENTAL_GLADIATORS) }
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1117,32 +1126,72 @@ private fun SubscriptionTierDialog(
                                 tint = CrimsonAccent,
                                 modifier = Modifier.size(20.dp)
                             )
-                            Text(
-                                text = "Mental Gladiators (Paid Tier)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = CrimsonAccent
-                            )
+                            Column {
+                                Text(
+                                    text = "Mental Gladiators",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CrimsonAccent
+                                )
+                                Text(
+                                    text = billingState.formattedPrice?.let { "$it / month • Google Play" }
+                                        ?: "Monthly Subscription • Google Play",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "• Badge of Honor (★ MENTAL GLADIATOR) on username\n• Exclusive access to High Council VIP Sanctum\n• Submit custom axioms for anyone in the arena to challenge\n• 2x XP boost toward Level 20 Invictus rank",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
+
+                        if (isPaid) {
+                            OutlinedButton(
+                                onClick = onManageSubscription,
+                                border = BorderStroke(1.dp, CrimsonAccent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dialog_manage_subscription_button")
+                            ) {
+                                Text("Manage on Google Play", color = CrimsonAccent, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Button(
+                                onClick = onSubscribe,
+                                enabled = !billingState.isPurchasePending,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CrimsonAccent,
+                                    contentColor = ObsidianBg
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dialog_subscribe_button")
+                            ) {
+                                Text(
+                                    text = if (billingState.isPurchasePending) {
+                                        "Purchase Pending…"
+                                    } else {
+                                        "Subscribe via Google Play"
+                                    },
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (currentTier == SubscriptionTier.FAILED_AUXILIARY) CrimsonDim else ObsidianBg,
+                    color = if (!isPaid) CrimsonDim.copy(alpha = 0.45f) else ObsidianBg,
                     border = BorderStroke(
-                        1.5.dp,
-                        if (currentTier == SubscriptionTier.FAILED_AUXILIARY) CrimsonAccent else ObsidianBorder
+                        1.dp,
+                        if (!isPaid) CrimsonAccent.copy(alpha = 0.65f) else ObsidianBorder
                     ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelectTier(SubscriptionTier.FAILED_AUXILIARY) }
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
@@ -1153,17 +1202,33 @@ private fun SubscriptionTierDialog(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "• Standard public rooms (1-5) only\n• Cannot submit custom axioms to the global board\n• Standard 1x XP progression rate\n• Badge displays [FAILED AUXILIARY]",
+                            text = "• Standard public rooms (1-5) only\n• Cannot submit custom axioms to the global board\n• Standard 1x XP progression rate\n• Badge displays [AUXILIARY]",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                     }
+                }
+
+                billingState.statusMessage?.let { status ->
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CrimsonAccent
+                    )
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close", color = CrimsonAccent)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onRestorePurchases,
+                modifier = Modifier.testTag("dialog_restore_purchases_button")
+            ) {
+                Text("Restore Purchases", color = TextSecondary)
             }
         }
     )

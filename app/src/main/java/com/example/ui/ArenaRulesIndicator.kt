@@ -76,6 +76,7 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun ArenaRulesBanner(
     health: ArenaBehavioralHealth,
+    onOpenRulesModal: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -286,11 +287,35 @@ fun ArenaRulesBanner(
                         )
                     }
 
-                    Text(
-                        text = stringResource(R.string.arena_rules_mechanics_note),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.arena_rules_mechanics_note),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onOpenRulesModal != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                onClick = onOpenRulesModal,
+                                color = CrimsonDim,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, CrimsonAccent.copy(alpha = 0.6f)),
+                                modifier = Modifier.testTag("open_arena_rules_from_banner")
+                            ) {
+                                Text(
+                                    text = "Full Codex",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CrimsonAccent,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -301,6 +326,7 @@ fun ArenaRulesBanner(
 @Composable
 fun ArenaRulesTelemetryCard(
     health: ArenaBehavioralHealth,
+    onOpenRulesModal: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val standingColor = arenaAccentColor(health.arenaLevel)
@@ -415,6 +441,37 @@ fun ArenaRulesTelemetryCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted
             )
+
+            if (onOpenRulesModal != null) {
+                Surface(
+                    onClick = onOpenRulesModal,
+                    color = ObsidianBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, standingColor.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_arena_rules_from_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = null,
+                            tint = standingColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "View Rules of the Arena",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
         }
     }
 }

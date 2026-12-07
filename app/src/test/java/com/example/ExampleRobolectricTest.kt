@@ -1,8 +1,14 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ai.ArenaBehavioralHealth
 import com.example.data.ai.ArenaStandingTier
 import com.example.data.ai.NarcistosAiClient
 import com.example.data.ai.NarcistosMode
@@ -13,6 +19,9 @@ import com.example.data.local.MessageRole
 import com.example.data.local.NarcistosDatabase
 import com.example.data.local.SparringRepository
 import com.example.data.local.UserPreferencesDataStore
+import com.example.ui.RulesOfTheArenaModal
+import com.example.ui.SparringUiState
+import com.example.ui.theme.NarcistosTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -20,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,6 +38,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
 
     private lateinit var context: Context
     private lateinit var database: NarcistosDatabase
@@ -422,5 +435,135 @@ class ExampleRobolectricTest {
         )
         assertEquals("From Gemini", thirdResult.reply)
         assertEquals(listOf("edenai", "openrouter", "gemini"), callsThird)
+    }
+
+    @Test
+    fun `billing entitlement grants Mental Gladiators only on PURCHASED product and respects PENDING`() {
+        val productId = com.example.billing.ColosseumBillingManager.PRODUCT_MENTAL_GLADIATORS_MONTHLY
+
+        // Empty list -> free tier
+        val emptyEval = com.example.billing.evaluatePurchaseEntitlement(emptyList())
+        assertFalse(emptyEval.hasActiveEntitlement)
+        assertFalse(emptyEval.isPending)
+        assertTrue(emptyEval.tokensToAcknowledge.isEmpty())
+
+        // Pending purchase -> does NOT grant paid entitlement yet
+        val pendingEval = com.example.billing.evaluatePurchaseEntitlement(
+            listOf(
+                com.example.billing.PurchaseRecord(
+                    products = listOf(productId),
+                    purchaseState = com.android.billingclient.api.Purchase.PurchaseState.PENDING,
+                    isAcknowledged = false,
+                    purchaseToken = "tok_pending"
+                )
+            )
+        )
+        assertFalse(pendingEval.hasActiveEntitlement)
+        assertTrue(pendingEval.isPending)
+        assertTrue(pendingEval.tokensToAcknowledge.isEmpty())
+
+        // Unrelated product -> does NOT grant Mental Gladiators
+        val otherProductEval = com.example.billing.evaluatePurchaseEntitlement(
+            listOf(
+                com.example.billing.PurchaseRecord(
+                    products = listOf("other_sku"),
+                    purchaseState = com.android.billingclient.api.Purchase.PurchaseState.PURCHASED,
+                    isAcknowledged = true,
+                    purchaseToken = "tok_other"
+                )
+            )
+        )
+        assertFalse(otherProductEval.hasActiveEntitlement)
+
+        // Valid PURCHASED unacknowledged -> grants entitlement AND queues token for acknowledgment
+        val purchasedEval = com.example.billing.evaluatePurchaseEntitlement(
+            listOf(
+                com.example.billing.PurchaseRecord(
+                    products = listOf(productId),
+                    purchaseState = com.android.billingclient.api.Purchase.PurchaseState.PURCHASED,
+                    isAcknowledged = false,
+                    purchaseToken = "tok_valid_123"
+                )
+            )
+        )
+        assertTrue(purchasedEval.hasActiveEntitlement)
+        assertFalse(purchasedEval.isPending)
+        assertEquals(listOf("tok_valid_123"), purchasedEval.tokensToAcknowledge)
+    }
+
+    @Test
+    fun `ai client falls back to keyless Gemini when App Check token or proxy is unavailable`() = runTest {
+        val validJson = """
+            {
+              "arena_delta": 0,
+              "definite_redirect": false,
+              "detected_fallacies": [],
+              "is_repetition": false,
+              "judo_technique": "Stoic Check",
+              "steelman": null,
+              "reply": "Keyless Gemini fallback active."
+            }
+        """.trimIndent()
+
+        var geminiCalled = false
+        val client = NarcistosAiClient(
+            proxyEndpointUrlProvider = { "https://us-west2-example.cloudfunctions.net/narcistosAiProxy" },
+            appCheckTokenProvider = { null },
+            geminiCaller = {
+                geminiCalled = true
+                validJson
+            }
+        )
+
+        val result = client.evaluateTurn(
+            userMessage = "Check fallback",
+            recentHistory = emptyList(),
+            currentArenaLevel = 1,
+            turnsAtLevel = 0,
+            personalityDial = 3,
+            mode = NarcistosMode.ARENA_SPARRING,
+            unfilteredLanguage = false
+        )
+
+        assertTrue(geminiCalled)
+        assertEquals("Keyless Gemini fallback active.", result.reply)
+    }
+
+    @Test
+    fun `rules of the arena modal displays FAFO boundary guidelines and philosophical constraints`() {
+        var dismissed = false
+        val uiState = SparringUiState(
+            arenaRulesLevel = 5,
+            turnsAtLevel = 1,
+            personalityDial = 7,
+            mode = NarcistosMode.ARENA_SPARRING,
+            unfilteredLanguageEnabled = false,
+            behavioralHealth = ArenaBehavioralHealth(
+                arenaLevel = 5,
+                turnsAtLevel = 1,
+                standingTier = ArenaStandingTier.FRICTION,
+                logicalClarityPercent = 72,
+                composurePercent = 58,
+                stickyHoldActive = true
+            )
+        )
+
+        composeTestRule.setContent {
+            NarcistosTheme {
+                RulesOfTheArenaModal(
+                    uiState = uiState,
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("rules_of_arena_modal").assertIsDisplayed()
+        composeTestRule.onNodeWithText("RULES OF THE ARENA").assertIsDisplayed()
+        composeTestRule.onNodeWithText("FAFO BOUNDARY GUIDELINES (1–10)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("PHILOSOPHICAL CONSTRAINTS").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Defensive Friction • 5/10").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("acknowledge_arena_rules_button").performClick()
+        assertTrue(dismissed)
     }
 }

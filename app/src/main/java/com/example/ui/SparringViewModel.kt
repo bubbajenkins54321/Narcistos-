@@ -1,10 +1,13 @@
 package com.example.ui
 
+import android.app.Activity
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.billing.BillingUiState
+import com.example.billing.ColosseumBillingManager
 import com.example.data.ai.ArenaBehavioralHealth
 import com.example.data.ai.NarcistosAiClient
 import com.example.data.ai.NarcistosMode
@@ -26,6 +29,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -64,7 +69,8 @@ data class SparringUiState(
     val currentMainTab: MainNavigationTab = MainNavigationTab.MENTOR_CHAT,
     val colosseumProfile: ColosseumProfile = ColosseumProfile(),
     val activeDuel: ColosseumDuelState? = null,
-    val axiomNotice: String? = null
+    val axiomNotice: String? = null,
+    val billingState: BillingUiState = BillingUiState()
 ) {
     val isLockedOut: Boolean
         get() = arenaRulesLevel >= 10 && lockoutRemainingSeconds > 0
@@ -73,7 +79,8 @@ data class SparringUiState(
 class SparringViewModel(
     private val repository: SparringRepository,
     private val aiClient: NarcistosAiClient,
-    private val voiceEngine: NarcistosVoiceEngine
+    private val voiceEngine: NarcistosVoiceEngine,
+    private val billingManager: ColosseumBillingManager? = null
 ) : ViewModel() {
 
     private val aiTurnState = MutableStateFlow<AiTurnState>(AiTurnState.Idle)
@@ -81,6 +88,8 @@ class SparringViewModel(
     private val currentMainTab = MutableStateFlow(MainNavigationTab.MENTOR_CHAT)
     private val activeDuel = MutableStateFlow<ColosseumDuelState?>(null)
     private val axiomNotice = MutableStateFlow<String?>(null)
+
+    private val billingFlow = billingManager?.state ?: flowOf(BillingUiState())
 
     val uiState: StateFlow<SparringUiState> = combine(
         listOf(
@@ -93,7 +102,8 @@ class SparringViewModel(
             currentMainTab,
             activeDuel,
             repository.colosseumProfile,
-            axiomNotice
+            axiomNotice,
+            billingFlow
         )
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -107,6 +117,7 @@ class SparringViewModel(
         val duel = values[7] as? ColosseumDuelState
         val profile = values[8] as ColosseumProfile
         val notice = values[9] as? String
+        val billing = values[10] as BillingUiState
 
         val behavioralHealth = computeArenaBehavioralHealth(
             messages = messages,
@@ -132,7 +143,8 @@ class SparringViewModel(
             currentMainTab = mainTab,
             colosseumProfile = profile,
             activeDuel = duel,
-            axiomNotice = notice
+            axiomNotice = notice,
+            billingState = billing
         )
     }.stateIn(
         scope = viewModelScope,
@@ -143,6 +155,28 @@ class SparringViewModel(
     init {
         viewModelScope.launch {
             repository.ensureInitialized()
+        }
+        billingManager?.let { manager ->
+            viewModelScope.launch {
+                manager.state.collect { billing ->
+                    if (billing.hasSyncedWithPlayStore) {
+                        val targetTier = if (billing.hasActiveSubscription) {
+                            SubscriptionTier.MENTAL_GLADIATORS
+                        } else {
+                            SubscriptionTier.FAILED_AUXILIARY
+                        }
+                        val currentTier = repository.colosseumProfile.first().tier
+                        if (currentTier != targetTier) {
+                            repository.setColosseumTier(targetTier)
+                            axiomNotice.value = if (targetTier.isPaid) {
+                                "Honor unlocked: Mental Gladiators badge active via Google Play!"
+                            } else {
+                                "Mental Gladiators subscription inactive. Reverted to Failed Auxiliary."
+                            }
+                        }
+                    }
+                }
+            }
         }
         startLockoutTicker()
     }
@@ -371,15 +405,20 @@ class SparringViewModel(
         currentMainTab.value = tab
     }
 
-    fun setColosseumTier(tier: SubscriptionTier) {
-        viewModelScope.launch {
-            repository.setColosseumTier(tier)
-            axiomNotice.value = if (tier.isPaid) {
-                "Honor unlocked: Mental Gladiators badge active. All rooms & axiom submissions enabled!"
-            } else {
-                "Switched to Failed Auxiliary. Axiom submissions restricted."
-            }
-        }
+    fun subscribeMentalGladiators(activity: Activity) {
+        billingManager?.launchSubscriptionPurchase(activity)
+    }
+
+    fun restorePlayPurchases() {
+        billingManager?.refreshPurchases(showUserFeedback = true)
+    }
+
+    fun refreshPlayPurchases() {
+        billingManager?.refreshPurchases(showUserFeedback = false)
+    }
+
+    fun openManageSubscription(context: Context) {
+        billingManager?.openManageSubscription(context)
     }
 
     fun setColosseumUsername(username: String) {
@@ -527,6 +566,7 @@ class SparringViewModel(
     override fun onCleared() {
         super.onCleared()
         voiceEngine.release()
+        billingManager?.release()
     }
 
     companion object {
@@ -542,7 +582,8 @@ class SparringViewModel(
                     val repo = SparringRepository(db.sparringDao(), prefs)
                     val aiClient = NarcistosAiClient()
                     val voiceEngine = NarcistosVoiceEngine(appContext)
-                    return SparringViewModel(repo, aiClient, voiceEngine) as T
+                    val billingManager = ColosseumBillingManager(appContext)
+                    return SparringViewModel(repo, aiClient, voiceEngine, billingManager) as T
                 }
             }
     }

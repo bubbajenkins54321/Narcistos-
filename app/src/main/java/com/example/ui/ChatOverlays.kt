@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -92,6 +93,7 @@ import kotlin.math.roundToInt
 fun TacticalSidePane(
     uiState: SparringUiState,
     onOpenSettings: () -> Unit,
+    onOpenRulesModal: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dial = DialProfiles.forLevel(uiState.personalityDial)
@@ -116,7 +118,10 @@ fun TacticalSidePane(
                 color = TextSecondary
             )
 
-            ArenaRulesTelemetryCard(health = uiState.behavioralHealth)
+            ArenaRulesTelemetryCard(
+                health = uiState.behavioralHealth,
+                onOpenRulesModal = onOpenRulesModal
+            )
 
             Surface(
                 color = ObsidianElevated,
@@ -213,7 +218,9 @@ fun SettingsSheetContent(
     onVoicePresetSelected: (String) -> Unit,
     onVoiceSelected: (String?) -> Unit,
     onTestVoice: () -> Unit,
-    onSelectColosseumTier: (SubscriptionTier) -> Unit,
+    onSubscribeMentalGladiators: () -> Unit,
+    onRestorePurchases: () -> Unit,
+    onManageSubscription: () -> Unit,
     onResetThread: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -249,8 +256,9 @@ fun SettingsSheetContent(
             }
         }
 
-        // Mental Gladiators Subscription & Rank Badge Card
+        // Mental Gladiators Subscription & Rank Badge Card (Google Play Billing)
         val profile = uiState.colosseumProfile
+        val billing = uiState.billingState
         val isPaid = profile.tier.isPaid
         Surface(
             color = ObsidianElevated,
@@ -270,7 +278,8 @@ fun SettingsSheetContent(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         UserProgressionCrest(
                             level = profile.level,
@@ -288,33 +297,122 @@ fun SettingsSheetContent(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (profile.isInvictus) CrimsonAccent else TextSecondary
                             )
+                            Text(
+                                text = billing.formattedPrice?.let { "$it / month • Google Play" }
+                                    ?: "Google Play Subscription",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
                         }
                     }
 
-                    Switch(
-                        checked = isPaid,
-                        onCheckedChange = { checked ->
-                            val newTier = if (checked) SubscriptionTier.MENTAL_GLADIATORS else SubscriptionTier.FAILED_AUXILIARY
-                            onSelectColosseumTier(newTier)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = ObsidianBg,
-                            checkedTrackColor = CrimsonAccent,
-                            uncheckedTrackColor = ObsidianBg
-                        ),
-                        modifier = Modifier.testTag("mental_gladiators_tier_switch")
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isPaid) CrimsonDim else ObsidianBg,
+                        border = BorderStroke(1.dp, if (isPaid) CrimsonAccent else ObsidianBorder)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (isPaid) R.string.billing_active_badge else R.string.billing_free_badge
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isPaid) CrimsonAccent else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
                 Text(
                     text = if (isPaid) {
-                        "Mental Gladiators tier active. Badge of Honor (★), VIP room access, custom axiom publishing, and 2x XP boost enabled."
+                        "Mental Gladiators active via Google Play. Badge of Honor (★), VIP room access, custom axiom publishing, and 2x XP boost enabled."
                     } else {
-                        "Failed Auxiliary tier (Free). Switch on Mental Gladiators above to unlock VIP chambers and global axiom submissions."
+                        "Failed Auxiliary tier (Free). Subscribe to Mental Gladiators via Google Play to unlock VIP chambers, custom axioms, and 2x XP."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
+
+                billing.statusMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CrimsonAccent
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isPaid) {
+                        OutlinedButton(
+                            onClick = onManageSubscription,
+                            border = BorderStroke(1.dp, CrimsonAccent),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("manage_subscription_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.billing_manage_cta),
+                                color = CrimsonAccent,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        TextButton(
+                            onClick = onRestorePurchases,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("restore_purchases_button")
+                        ) {
+                            Text(
+                                text = "Refresh",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = onSubscribeMentalGladiators,
+                            enabled = !billing.isPurchasePending,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CrimsonAccent,
+                                contentColor = ObsidianBg
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("subscribe_mental_gladiators_button")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (billing.isPurchasePending) {
+                                        R.string.billing_pending_label
+                                    } else {
+                                        R.string.billing_subscribe_cta
+                                    }
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onRestorePurchases,
+                            border = BorderStroke(1.dp, ObsidianBorder),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("restore_purchases_button")
+                        ) {
+                            Text(
+                                text = "Restore",
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
             }
         }
 
