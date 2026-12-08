@@ -163,6 +163,37 @@ fun ColosseumDuelScreen(
                     }
                 }
 
+                if (duelState.turns.isEmpty() && !duelState.isEvaluatingTurn && !duelState.isFinished) {
+                    item(key = "user_opens_battle_banner") {
+                        Surface(
+                            color = ObsidianSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, CrimsonAccent.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 760.dp)
+                                .testTag("user_opens_battle_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "YOUR OPENING MOVE",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Black,
+                                    color = CrimsonAccent
+                                )
+                                Text(
+                                    text = "You set the axiom. ${duelState.opponentName} will not start the conversation—deliver Round 1 below to open the battle.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
                 items(
                     items = duelState.turns,
                     key = { "${it.turnNumber}_${it.isUser}_${it.speakerName}" }
@@ -173,6 +204,27 @@ fun ColosseumDuelScreen(
                 if (duelState.isEvaluatingTurn) {
                     item(key = "opponent_thinking") {
                         DuelEvaluatingCard(opponentName = duelState.opponentName)
+                    }
+                }
+
+                duelState.errorMessage?.let { err ->
+                    item(key = "duel_error_card") {
+                        Surface(
+                            color = CrimsonDim,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, CrimsonAccent.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 760.dp)
+                                .testTag("duel_error_banner")
+                        ) {
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
                     }
                 }
 
@@ -328,7 +380,7 @@ private fun DuelTurnCard(
             if (isUser) {
                 InlineUserRankBadge(
                     level = profile.level,
-                    isPaidTier = profile.tier.isPaid
+                    equippedTitle = profile.equippedTitle
                 )
             }
             if (turn.scoreDelta > 0) {
@@ -442,10 +494,19 @@ private fun DuelOutcomeCard(
     onReturnToLobby: () -> Unit
 ) {
     val won = duel.userWon
-    val xpGain = if (won) {
-        if (profile.tier.isPaid) "+300 XP (Paid 2x Boost!)" else "+160 XP"
+    val xpGain = if (duel.xpEarned > 0) {
+        "+${duel.xpEarned} XP"
+    } else if (won) {
+        "+160 XP"
     } else {
-        "+60 XP (Honorary)"
+        "+60 XP"
+    }
+    val creditsGain = if (duel.creditsEarned > 0) {
+        "+${duel.creditsEarned} CREDITS"
+    } else if (won) {
+        "+100 CREDITS"
+    } else {
+        "+25 CREDITS"
     }
 
     Surface(
@@ -471,7 +532,11 @@ private fun DuelOutcomeCard(
             )
 
             Text(
-                text = if (won) "VICTORY IN THE ARENA" else "DEFEAT IN DIALECTIC",
+                text = when {
+                    won && duel.isRandomBattle -> "BATTLE VICTORY"
+                    won -> "VICTORY IN THE CRUCIBLE"
+                    else -> "DEFEAT IN DIALECTIC"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Black,
                 color = if (won) CrimsonAccent else TextPrimary
@@ -479,7 +544,7 @@ private fun DuelOutcomeCard(
 
             Text(
                 text = if (won) {
-                    "Your premise withstood the crucible. Final tally: ${duel.userScore} vs ${duel.opponentScore}"
+                    "Your premise held the field. Final tally: ${duel.userScore} vs ${duel.opponentScore}"
                 } else {
                     "Your logic buckled under cross-examination. Final tally: ${duel.userScore} vs ${duel.opponentScore}"
                 },
@@ -493,7 +558,7 @@ private fun DuelOutcomeCard(
                 border = BorderStroke(1.dp, CrimsonAccent.copy(alpha = 0.6f))
             ) {
                 Text(
-                    text = "REWARD: $xpGain",
+                    text = "REWARD: $creditsGain • $xpGain",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = CrimsonAccent,
@@ -516,7 +581,7 @@ private fun DuelOutcomeCard(
                     .testTag("duel_return_lobby_button")
             ) {
                 Text(
-                    text = "RETURN TO COLOSSEUM LOBBY",
+                    text = if (duel.isRandomBattle) "RETURN TO CYNICAL SAGE" else "RETURN TO CRUCIBLE LOBBY",
                     fontWeight = FontWeight.Bold
                 )
             }

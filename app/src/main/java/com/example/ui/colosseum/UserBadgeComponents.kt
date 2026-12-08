@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.colosseum.BadgeEvolutionTier
 import com.example.data.colosseum.ColosseumProfile
 import com.example.data.colosseum.ColosseumRanks
+import com.example.ui.theme.AmberFallacy
 import com.example.ui.theme.CrimsonAccent
 import com.example.ui.theme.CrimsonGlow
 import com.example.ui.theme.ObsidianBg
@@ -60,7 +61,7 @@ fun badgeIconForLevel(level: Int): ImageVector {
 @Composable
 fun UserProgressionCrest(
     level: Int,
-    isPaidTier: Boolean,
+    hasCrucibleAccess: Boolean,
     modifier: Modifier = Modifier,
     size: Dp = 48.dp
 ) {
@@ -102,7 +103,7 @@ fun UserProgressionCrest(
                 color = if (level >= 20) CrimsonAccent else ObsidianBg.copy(alpha = 0.85f)
             ) {
                 Text(
-                    text = if (level >= 20) "INVICTUS" else "LV.$level",
+                    text = if (level >= 20) "INVICTUS" else if (hasCrucibleAccess) "★ LV.$level" else "LV.$level",
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Black,
@@ -120,47 +121,32 @@ fun CompactUserBadgePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val evolution = profile.badgeEvolutionTier
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = ObsidianBg,
-        border = BorderStroke(1.dp, evolution.primaryColor.copy(alpha = 0.75f)),
+        border = BorderStroke(1.dp, AmberFallacy.copy(alpha = 0.75f)),
         modifier = modifier.testTag("compact_user_badge_pill")
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = badgeIconForLevel(profile.level),
                 contentDescription = null,
-                tint = evolution.primaryColor,
-                modifier = Modifier.size(16.dp)
+                tint = AmberFallacy,
+                modifier = Modifier.size(15.dp)
             )
             Text(
-                text = "Lv.${profile.level}/20 • ${profile.rankTitle}",
+                text = "${profile.credits} CR",
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (profile.isInvictus) evolution.primaryColor else TextPrimary,
+                fontWeight = FontWeight.Black,
+                color = AmberFallacy,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (profile.tier.isPaid) {
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = CrimsonAccent
-                ) {
-                    Text(
-                        text = "★",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Black,
-                        color = ObsidianBg,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                }
-            }
         }
     }
 }
@@ -268,7 +254,7 @@ fun LevelMilestoneTrack(
 @Composable
 fun InlineUserRankBadge(
     level: Int,
-    isPaidTier: Boolean,
+    equippedTitle: String? = null,
     modifier: Modifier = Modifier
 ) {
     val evolution = BadgeEvolutionTier.forLevel(level)
@@ -302,13 +288,13 @@ fun InlineUserRankBadge(
                 )
             }
         }
-        if (isPaidTier) {
+        if (!equippedTitle.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(4.dp),
-                color = CrimsonAccent
+                color = AmberFallacy
             ) {
                 Text(
-                    text = "★ GLADIATOR",
+                    text = equippedTitle,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Black,
                     color = ObsidianBg,

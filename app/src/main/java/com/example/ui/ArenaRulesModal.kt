@@ -433,7 +433,7 @@ fun RulesOfTheArenaModal(
                                     .padding(top = 2.dp)
                             )
                             Text(
-                                text = "De-escalation Hysteresis: Once above Level 1, stepping down requires 2 consecutive clean turns unless you make an explicit good-faith concession (definite redirect). Reaching Level 10 triggers a 20-minute Arena Exile.",
+                                text = "De-escalation Hysteresis: Once above Level 1, stepping down requires 2 consecutive clean turns unless you make an explicit good-faith concession (definite redirect). Reaching Level 10 triggers a 20-minute Sage Exile.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextPrimary
                             )

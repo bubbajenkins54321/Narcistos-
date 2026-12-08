@@ -42,6 +42,14 @@ exports.narcistosAiProxy = onRequest(
       res.status(400).json({ error: "Missing prompt" });
       return;
     }
+    if (prompt.length > 32000) {
+      res.status(413).json({ error: "Prompt exceeds maximum allowed length" });
+      return;
+    }
+    if (typeof systemInstruction === "string" && systemInstruction.length > 16000) {
+      res.status(413).json({ error: "System instruction exceeds maximum allowed length" });
+      return;
+    }
 
     const safeTemp =
       typeof temperature === "number" && temperature >= 0 && temperature <= 2
@@ -68,7 +76,7 @@ exports.narcistosAiProxy = onRequest(
       apiKey = openRouterApiKey.value();
       model = "deepseek/deepseek-chat:free";
       extraHeaders["HTTP-Referer"] = "https://ai.studio";
-      extraHeaders["X-Title"] = "Narcistos Philosophical Arena";
+      extraHeaders["X-Title"] = "Cynical Sage";
     } else {
       res.status(400).json({ error: "Unsupported provider" });
       return;
@@ -82,6 +90,7 @@ exports.narcistosAiProxy = onRequest(
     try {
       const upstream = await fetch(endpoint, {
         method: "POST",
+        signal: AbortSignal.timeout(45000),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
@@ -110,7 +119,8 @@ exports.narcistosAiProxy = onRequest(
 
       res.status(200).json({ content });
     } catch (err) {
-      res.status(502).json({ error: "Proxy request failed", message: err.message });
+      const status = err?.name === "TimeoutError" ? 504 : 502;
+      res.status(status).json({ error: "Proxy request failed", message: err.message });
     }
   }
 );

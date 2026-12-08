@@ -15,7 +15,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // Configure Firebase App Check with launch intent before any UI or ViewModel creation
-        configureAppCheck(this, intent)
+        configureAppCheck(applicationContext, intent)
 
         enableEdgeToEdge()
         setContent {

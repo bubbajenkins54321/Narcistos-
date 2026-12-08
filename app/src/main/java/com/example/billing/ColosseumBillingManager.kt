@@ -2,8 +2,6 @@ package com.example.billing
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.util.Log
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
@@ -25,11 +23,14 @@ data class BillingUiState(
     val isConnecting: Boolean = false,
     val isBillingAvailable: Boolean = false,
     val hasSyncedWithPlayStore: Boolean = false,
-    val hasActiveSubscription: Boolean = false,
+    val hasCrucibleAccess: Boolean = false,
     val isPurchasePending: Boolean = false,
     val formattedPrice: String? = null,
     val statusMessage: String? = null
-)
+) {
+    val displayPrice: String
+        get() = formattedPrice ?: ColosseumBillingManager.DEFAULT_CRUCIBLE_PRICE
+}
 
 data class PurchaseRecord(
     val products: List<String>,
@@ -46,7 +47,7 @@ data class BillingEntitlementEvaluation(
 
 fun evaluatePurchaseEntitlement(
     purchases: List<PurchaseRecord>,
-    targetProductId: String = ColosseumBillingManager.PRODUCT_MENTAL_GLADIATORS_MONTHLY
+    targetProductId: String = ColosseumBillingManager.PRODUCT_CRUCIBLE_UNLOCK
 ): BillingEntitlementEvaluation {
     val matching = purchases.filter { targetProductId in it.products }
     val purchased = matching.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
@@ -71,7 +72,7 @@ class ColosseumBillingManager(
     val state: StateFlow<BillingUiState> = _state.asStateFlow()
 
     @Volatile
-    private var subscriptionProductDetails: ProductDetails? = null
+    private var crucibleProductDetails: ProductDetails? = null
 
     @Volatile
     private var isReleased = false
@@ -87,7 +88,6 @@ class ColosseumBillingManager(
                 .enablePendingPurchases(
                     PendingPurchasesParams.newBuilder()
                         .enableOneTimeProducts()
-                        .enablePrepaidPlans()
                         .build()
                 )
                 .enableAutoServiceReconnection()
@@ -101,13 +101,17 @@ class ColosseumBillingManager(
         startConnection()
     }
 
-    fun startConnection() {
+    fun startConnection(showErrors: Boolean = false) {
         val client = billingClient ?: run {
             _state.update {
                 it.copy(
                     isConnecting = false,
                     isBillingAvailable = false,
-                    statusMessage = "Google Play Billing is unavailable on this device."
+                    statusMessage = if (showErrors) {
+                        "Google Play Billing is unavailable on this device."
+                    } else {
+                        it.statusMessage
+                    }
                 )
             }
             return
@@ -144,7 +148,11 @@ class ColosseumBillingManager(
                                 it.copy(
                                     isConnecting = false,
                                     isBillingAvailable = false,
-                                    statusMessage = "Google Play Billing is unavailable or restricted on this device."
+                                    statusMessage = if (showErrors) {
+                                        "Google Play Billing is unavailable or restricted on this device."
+                                    } else {
+                                        it.statusMessage
+                                    }
                                 )
                             }
                         }
@@ -154,10 +162,14 @@ class ColosseumBillingManager(
                                 it.copy(
                                     isConnecting = false,
                                     isBillingAvailable = false,
-                                    statusMessage = formatBillingFailureMessage(
-                                        billingResult,
-                                        fallback = "Unable to connect to Google Play (${billingResult.responseCode})."
-                                    )
+                                    statusMessage = if (showErrors) {
+                                        formatBillingFailureMessage(
+                                            billingResult,
+                                            fallback = "Unable to connect to Google Play (${billingResult.responseCode})."
+                                        )
+                                    } else {
+                                        it.statusMessage
+                                    }
                                 )
                             }
                         }
@@ -180,7 +192,11 @@ class ColosseumBillingManager(
                 it.copy(
                     isConnecting = false,
                     isBillingAvailable = false,
-                    statusMessage = "Google Play Billing could not start."
+                    statusMessage = if (showErrors) {
+                        "Google Play Billing could not start."
+                    } else {
+                        it.statusMessage
+                    }
                 )
             }
         }
@@ -192,8 +208,8 @@ class ColosseumBillingManager(
 
         val productList = listOf(
             QueryProductDetailsParams.Product.newBuilder()
-                .setProductId(PRODUCT_MENTAL_GLADIATORS_MONTHLY)
-                .setProductType(BillingClient.ProductType.SUBS)
+                .setProductId(PRODUCT_CRUCIBLE_UNLOCK)
+                .setProductType(BillingClient.ProductType.INAPP)
                 .build()
         )
         val params = QueryProductDetailsParams.newBuilder()
@@ -204,23 +220,13 @@ class ColosseumBillingManager(
             if (isReleased) return@queryProductDetailsAsync
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                 val details = queryProductDetailsResult.productDetailsList
-                    .firstOrNull { it.productId == PRODUCT_MENTAL_GLADIATORS_MONTHLY }
-                subscriptionProductDetails = details
-                val price = details?.subscriptionOfferDetails
-                    ?.firstOrNull()
-                    ?.pricingPhases
-                    ?.pricingPhaseList
-                    ?.lastOrNull()
-                    ?.formattedPrice
+                    .firstOrNull { it.productId == PRODUCT_CRUCIBLE_UNLOCK }
+                crucibleProductDetails = details
+                val price = details?.oneTimePurchaseOfferDetails?.formattedPrice
 
                 _state.update {
                     it.copy(
-                        formattedPrice = price,
-                        statusMessage = if (details == null) {
-                            "Subscription product \"$PRODUCT_MENTAL_GLADIATORS_MONTHLY\" not yet published in Play Console."
-                        } else {
-                            it.statusMessage
-                        }
+                        formattedPrice = price
                     )
                 }
             } else {
@@ -233,7 +239,7 @@ class ColosseumBillingManager(
         val client = billingClient
         if (client == null || !client.isReady || isReleased) {
             if (showUserFeedback) {
-                startConnection()
+                startConnection(showErrors = true)
                 _state.update {
                     it.copy(statusMessage = "Connecting to Google Play to verify purchases…")
                 }
@@ -242,7 +248,7 @@ class ColosseumBillingManager(
         }
 
         val params = QueryPurchasesParams.newBuilder()
-            .setProductType(BillingClient.ProductType.SUBS)
+            .setProductType(BillingClient.ProductType.INAPP)
             .build()
 
         client.queryPurchasesAsync(params) { billingResult, purchases ->
@@ -263,12 +269,12 @@ class ColosseumBillingManager(
                     it.copy(
                         isBillingAvailable = true,
                         hasSyncedWithPlayStore = true,
-                        hasActiveSubscription = eval.hasActiveEntitlement,
+                        hasCrucibleAccess = eval.hasActiveEntitlement,
                         isPurchasePending = eval.isPending,
                         statusMessage = when {
-                            eval.isPending -> "Your Google Play subscription payment is pending confirmation."
-                            showUserFeedback && eval.hasActiveEntitlement -> "Mental Gladiators subscription restored via Google Play."
-                            showUserFeedback && !eval.hasActiveEntitlement -> "No active Mental Gladiators subscription found on this Google Play account."
+                            eval.isPending -> "Your Google Play Crucible purchase is pending confirmation."
+                            showUserFeedback && eval.hasActiveEntitlement -> "The Crucible access restored via Google Play."
+                            showUserFeedback && !eval.hasActiveEntitlement -> "No Crucible unlock purchase found on this Google Play account."
                             else -> null
                         }
                     )
@@ -278,7 +284,7 @@ class ColosseumBillingManager(
                     it.copy(
                         statusMessage = formatBillingFailureMessage(
                             billingResult,
-                            fallback = "Unable to verify subscriptions (${billingResult.responseCode})."
+                            fallback = "Unable to verify Google Play purchases (${billingResult.responseCode})."
                         )
                     )
                 }
@@ -286,38 +292,29 @@ class ColosseumBillingManager(
         }
     }
 
-    fun launchSubscriptionPurchase(activity: Activity) {
+    fun launchCruciblePurchase(activity: Activity) {
         val client = billingClient
         if (client == null || !client.isReady) {
-            startConnection()
+            startConnection(showErrors = true)
             _state.update {
                 it.copy(statusMessage = "Google Play Billing is not connected yet. Try again in a moment.")
             }
             return
         }
 
-        val details = subscriptionProductDetails
+        val details = crucibleProductDetails
         if (details == null) {
             queryProductDetails()
             _state.update {
                 it.copy(
-                    statusMessage = "Subscription offer unavailable. Ensure \"$PRODUCT_MENTAL_GLADIATORS_MONTHLY\" is configured in Google Play Console."
+                    statusMessage = "The Crucible ($DEFAULT_CRUCIBLE_PRICE) is awaiting Google Play Store catalog sync for \"$PRODUCT_CRUCIBLE_UNLOCK\"."
                 )
-            }
-            return
-        }
-
-        val offerToken = details.subscriptionOfferDetails?.firstOrNull()?.offerToken
-        if (offerToken.isNullOrBlank()) {
-            _state.update {
-                it.copy(statusMessage = "No active base plan or offer found for Mental Gladiators.")
             }
             return
         }
 
         val productDetailsParams = BillingFlowParams.ProductDetailsParams.newBuilder()
             .setProductDetails(details)
-            .setOfferToken(offerToken)
             .build()
 
         val billingFlowParams = BillingFlowParams.newBuilder()
@@ -333,23 +330,6 @@ class ColosseumBillingManager(
                         fallback = "Unable to start Google Play checkout (${launchResult.responseCode})."
                     )
                 )
-            }
-        }
-    }
-
-    fun openManageSubscription(context: Context) {
-        val packageName = context.packageName
-        val uri = Uri.parse(
-            "https://play.google.com/store/account/subscriptions?sku=$PRODUCT_MENTAL_GLADIATORS_MONTHLY&package=$packageName"
-        )
-        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching {
-            context.startActivity(intent)
-        }.onFailure {
-            _state.update {
-                it.copy(statusMessage = "Open the Google Play Store app to manage your subscription.")
             }
         }
     }
@@ -380,10 +360,10 @@ class ColosseumBillingManager(
                 _state.update {
                     it.copy(
                         hasSyncedWithPlayStore = true,
-                        hasActiveSubscription = eval.hasActiveEntitlement,
+                        hasCrucibleAccess = eval.hasActiveEntitlement,
                         isPurchasePending = eval.isPending,
                         statusMessage = when {
-                            eval.hasActiveEntitlement -> "Mental Gladiators subscription activated via Google Play."
+                            eval.hasActiveEntitlement -> "The Crucible unlocked via Google Play!"
                             eval.isPending -> "Purchase is pending payment confirmation in Google Play."
                             else -> it.statusMessage
                         }
@@ -463,6 +443,7 @@ class ColosseumBillingManager(
 
     companion object {
         private const val TAG = "ColosseumBillingManager"
-        const val PRODUCT_MENTAL_GLADIATORS_MONTHLY = "mental_gladiators_monthly"
+        const val PRODUCT_CRUCIBLE_UNLOCK = "crucible_full_unlock"
+        const val DEFAULT_CRUCIBLE_PRICE = "$2.99"
     }
 }

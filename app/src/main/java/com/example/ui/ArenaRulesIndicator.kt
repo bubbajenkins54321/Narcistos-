@@ -28,12 +28,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.TrendingDown
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -196,7 +196,7 @@ fun ArenaRulesBanner(
                     containerColor = if (health.circularLoops > 0) CrimsonDim else ObsidianBg
                 )
                 HealthMetricPill(
-                    icon = Icons.Filled.TrendingDown,
+                    icon = Icons.AutoMirrored.Filled.TrendingDown,
                     label = "Pivots ${health.genuinePivots}",
                     tint = if (health.genuinePivots > 0) CobaltJudo else TextSecondary,
                     containerColor = if (health.genuinePivots > 0) CobaltSurface else ObsidianBg
@@ -278,9 +278,9 @@ fun ArenaRulesBanner(
                     } else {
                         Text(
                             text = if (health.userTurns == 0) {
-                                "Awaiting opening premise across 0 gladiator turns."
+                                "Awaiting opening premise across 0 turns."
                             } else {
-                                "No fallacies flagged across ${health.userTurns} gladiator turns."
+                                "No fallacies flagged across ${health.userTurns} turns."
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = SageCalm
@@ -417,7 +417,7 @@ fun ArenaRulesTelemetryCard(
                     containerColor = if (health.circularLoops > 0) CrimsonDim else ObsidianBg
                 )
                 HealthMetricPill(
-                    icon = Icons.Filled.TrendingDown,
+                    icon = Icons.AutoMirrored.Filled.TrendingDown,
                     label = "Pivots ${health.genuinePivots}",
                     tint = if (health.genuinePivots > 0) CobaltJudo else TextSecondary,
                     containerColor = if (health.genuinePivots > 0) CobaltSurface else ObsidianBg
@@ -436,7 +436,7 @@ fun ArenaRulesTelemetryCard(
                 text = if (health.stickyHoldActive) {
                     "2-turn hold progress: ${health.turnsAtLevel.coerceAtMost(2)}/2 clean turns"
                 } else {
-                    "Standing clear • ${health.userTurns} gladiator turns logged"
+                    "Standing clear • ${health.userTurns} turns logged"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted
@@ -465,7 +465,7 @@ fun ArenaRulesTelemetryCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "View Rules of the Arena",
+                            text = "View Rules of the Sage",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextPrimary
                         )

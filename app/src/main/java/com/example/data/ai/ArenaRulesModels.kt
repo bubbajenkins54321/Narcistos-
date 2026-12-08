@@ -11,12 +11,12 @@ enum class ArenaStandingTier(
     HONOR(
         title = "Honor Standing",
         shortLabel = "Honor",
-        guidance = "Good-faith gladiator inquiry and sound premises."
+        guidance = "Good-faith inquiry and sound premises."
     ),
     WATCH(
         title = "Premise Watch",
         shortLabel = "Watch",
-        guidance = "Sloppy logic or circular repetition flagged under Arena Rules."
+        guidance = "Sloppy logic or circular repetition flagged under Sage's Rules."
     ),
     FRICTION(
         title = "Defensive Friction",
@@ -26,12 +26,12 @@ enum class ArenaStandingTier(
     BRINK(
         title = "Brink of Exile",
         shortLabel = "Brink",
-        guidance = "Sustained bad faith. Level 10 Arena Exile is imminent."
+        guidance = "Sustained bad faith. Level 10 Sage Exile is imminent."
     ),
     EXILE(
-        title = "Arena Exile",
+        title = "Sage Exile",
         shortLabel = "Exile",
-        guidance = "Arena Rules breached. 20-minute cooldown enforced."
+        guidance = "Sage's Rules breached. 20-minute cooldown enforced."
     );
 
     companion object {
@@ -80,7 +80,10 @@ fun computeArenaBehavioralHealth(
     val genuinePivots = aiMessages.count { it.isDefiniteRedirect }
     val lastMoveLabel = aiMessages.lastOrNull {
         val tech = it.judoTechnique
-        !tech.isNullOrBlank() && tech != "Arena Opening" && tech != "Stoic Reset"
+        !tech.isNullOrBlank() &&
+            tech != "Sage Opening" &&
+            tech != "Arena Opening" &&
+            tech != "Stoic Reset"
     }?.judoTechnique
 
     val logicalClarityPercent = if (clampedLevel >= 10) {

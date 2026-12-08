@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Narcistos"
+rootProject.name = "Cynical Sage"
 
 include(":app")

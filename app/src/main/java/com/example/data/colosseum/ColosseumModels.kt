@@ -6,39 +6,10 @@ import com.example.ui.theme.CobaltJudo
 import com.example.ui.theme.CrimsonAccent
 import com.example.ui.theme.CrimsonGlow
 import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.TextSecondary
 
 enum class MainNavigationTab(val label: String) {
-    MENTOR_CHAT("Mentor Sparring"),
-    COLOSSEUM("The Colosseum")
-}
-
-enum class SubscriptionTier(
-    val title: String,
-    val shortLabel: String,
-    val isPaid: Boolean,
-    val badgeLabel: String,
-    val perkDescription: String
-) {
-    FAILED_AUXILIARY(
-        title = "Failed Auxiliary",
-        shortLabel = "Auxiliary",
-        isPaid = false,
-        badgeLabel = "AUXILIARY",
-        perkDescription = "Free tier. Standard sparring rooms only. Cannot submit custom axioms to the Colosseum board."
-    ),
-    MENTAL_GLADIATORS(
-        title = "Mental Gladiators",
-        shortLabel = "Gladiator",
-        isPaid = true,
-        badgeLabel = "★ MENTAL GLADIATOR",
-        perkDescription = "Paid tier. Badge of Honor on username, VIP High Council room access, ability to submit axioms for anyone to challenge, and 2x XP boost toward Invictus."
-    );
-
-    companion object {
-        fun fromName(name: String?): SubscriptionTier =
-            entries.firstOrNull { it.name == name } ?: FAILED_AUXILIARY
-    }
+    MENTOR_CHAT("Cynical Sage"),
+    COLOSSEUM("The Crucible")
 }
 
 enum class BadgeEvolutionTier(
@@ -143,7 +114,7 @@ data class ColosseumRoom(
     val topic: String,
     val defaultOpponentName: String,
     val defaultOpponentRank: String,
-    val requiresPaidTier: Boolean = false,
+    val requiresCrucibleUnlock: Boolean = true,
     val activeFighters: Int = 12
 )
 
@@ -156,7 +127,7 @@ object ColosseumRooms {
             topic = "Are all human beliefs ultimately circular, or does foundational objective truth exist?",
             defaultOpponentName = "Cassius the Skeptic",
             defaultOpponentRank = "Level 6 • Fallacy Slayer",
-            requiresPaidTier = false,
+            requiresCrucibleUnlock = true,
             activeFighters = 18
         ),
         ColosseumRoom(
@@ -166,7 +137,7 @@ object ColosseumRooms {
             topic = "Is emotional detachment a shield of supreme strength or a cowardly flight from suffering?",
             defaultOpponentName = "Tiberius Vance",
             defaultOpponentRank = "Level 9 • Stoic Vanguard",
-            requiresPaidTier = false,
+            requiresCrucibleUnlock = true,
             activeFighters = 24
         ),
         ColosseumRoom(
@@ -176,7 +147,7 @@ object ColosseumRooms {
             topic = "Does the death of universal moral dogma liberate the Overman or doom civilization to hedonism?",
             defaultOpponentName = "Zarathustra's Echo",
             defaultOpponentRank = "Level 11 • Nietzschean Hammer",
-            requiresPaidTier = false,
+            requiresCrucibleUnlock = true,
             activeFighters = 15
         ),
         ColosseumRoom(
@@ -186,7 +157,7 @@ object ColosseumRooms {
             topic = "Steelman your opponent's claim before flipping their underlying premise on its head.",
             defaultOpponentName = "Lyra the Blade",
             defaultOpponentRank = "Level 8 • Word Judoka",
-            requiresPaidTier = false,
+            requiresCrucibleUnlock = true,
             activeFighters = 31
         ),
         ColosseumRoom(
@@ -196,17 +167,17 @@ object ColosseumRooms {
             topic = "Can utilitarian calculus ever justify the conscious sacrifice of an innocent truth?",
             defaultOpponentName = "Felix of Megara",
             defaultOpponentRank = "Level 13 • Master of Paradox",
-            requiresPaidTier = false,
+            requiresCrucibleUnlock = true,
             activeFighters = 19
         ),
         ColosseumRoom(
             id = "high_council_vip",
-            title = "The High Council (VIP Sanctum)",
+            title = "The High Council Sanctum",
             subtitle = "Grand Metaphysical Synthesis",
-            topic = "Exclusive 1-on-1 championship: Reconcile radical determinism with moral responsibility.",
+            topic = "Championship 1-on-1: Reconcile radical determinism with moral responsibility.",
             defaultOpponentName = "Grand Inquisitor Solomon",
             defaultOpponentRank = "Level 18 • Champion of the Citadel",
-            requiresPaidTier = true,
+            requiresCrucibleUnlock = true,
             activeFighters = 8
         )
     )
@@ -215,11 +186,238 @@ object ColosseumRooms {
         all.firstOrNull { it.id == id } ?: all.first()
 }
 
+data class BattlePersona(
+    val id: String,
+    val name: String,
+    val archetype: String,
+    val rankLabel: String,
+    val styleSummary: String,
+    val signatureAxiom: String,
+    val openingLine: String,
+    val chamberTitle: String,
+    val chamberSubtitle: String
+)
+
+object BattlePersonas {
+    val all: List<BattlePersona> = listOf(
+        BattlePersona(
+            id = "diogenes",
+            name = "Diogenes of the Gutter",
+            archetype = "Radical Cynic",
+            rankLabel = "Level 12 • Axiom Breaker",
+            styleSummary = "Strips away social prestige and exposes comfortable hypocrisy with blunt wit.",
+            signatureAxiom = "Polite society is just cowardice wearing good manners.",
+            openingLine = "Drop the gilded vocabulary and defend your crutch. My axiom stands: \"Polite society is just cowardice wearing good manners.\"",
+            chamberTitle = "Cynic's Lantern",
+            chamberSubtitle = "Anti-Dogma & Stripped Truth"
+        ),
+        BattlePersona(
+            id = "seneca",
+            name = "Seneca the Ironist",
+            archetype = "Cold Stoic Tactician",
+            rankLabel = "Level 14 • Sardonic Tribune",
+            styleSummary = "Dissects emotional reactivity using crisp paradoxes and ruthless self-command.",
+            signatureAxiom = "People suffer more from their cowardly interpretations than from actual reality.",
+            openingLine = "Compose yourself before speaking. My axiom: \"People suffer more from their cowardly interpretations than from actual reality.\"",
+            chamberTitle = "Stoic Porch",
+            chamberSubtitle = "Discipline, Judgment & Amor Fati"
+        ),
+        BattlePersona(
+            id = "zarathustra",
+            name = "Zarathustra's Hammer",
+            archetype = "Nietzschean Iconoclast",
+            rankLabel = "Level 16 • Apex Inquisitor",
+            styleSummary = "Tests whether your convictions are self-forged or borrowed herd morality.",
+            signatureAxiom = "Altruism is often vanity disguised as self-sacrifice.",
+            openingLine = "Strike with your own hammer or step aside. My axiom: \"Altruism is often vanity disguised as self-sacrifice.\"",
+            chamberTitle = "Hammer & Peak",
+            chamberSubtitle = "Value Creation & Herd Critique"
+        ),
+        BattlePersona(
+            id = "hypatia",
+            name = "Hypatia of Alexandria",
+            archetype = "First-Principles Logician",
+            rankLabel = "Level 15 • Centurion of Reason",
+            styleSummary = "Hunts hidden circularities and collapses vague assertions into strict necessity.",
+            signatureAxiom = "Any claim you refuse to formalize is just poetry pretending to be proof.",
+            openingLine = "Show me axioms, not adjectives. My thesis: \"Any claim you refuse to formalize is just poetry pretending to be proof.\"",
+            chamberTitle = "Alexandrian Vault",
+            chamberSubtitle = "Formal Logic & Epistemic Rigor"
+        ),
+        BattlePersona(
+            id = "socrates",
+            name = "Socrates Unchained",
+            archetype = "Relentless Elenchus",
+            rankLabel = "Level 13 • Master of Paradox",
+            styleSummary = "Turns your own definitions against your conclusion until contradiction surfaces.",
+            signatureAxiom = "Confidence without cross-examination is indistinguishable from delusion.",
+            openingLine = "Define your terms cleanly before swinging. My premise: \"Confidence without cross-examination is indistinguishable from delusion.\"",
+            chamberTitle = "Athenian Agora",
+            chamberSubtitle = "Cross-Examination & Contradiction"
+        ),
+        BattlePersona(
+            id = "machiavelli",
+            name = "Machiavelli's Shadow",
+            archetype = "Realpolitik Realist",
+            rankLabel = "Level 11 • Incentive Auditor",
+            styleSummary = "Separates stated ideals from real-world incentives and power dynamics.",
+            signatureAxiom = "Ideals survive only to the exact degree that power can enforce them.",
+            openingLine = "Leave fairy tales in the nursery. My premise: \"Ideals survive only to the exact degree that power can enforce them.\"",
+            chamberTitle = "Florentine Ledger",
+            chamberSubtitle = "Power, Incentives & Realism"
+        )
+    )
+
+    fun random(excludingId: String? = null): BattlePersona {
+        val pool = if (excludingId != null && all.size > 1) {
+            all.filterNot { it.id == excludingId }
+        } else {
+            all
+        }
+        return pool.random()
+    }
+
+    fun byId(id: String): BattlePersona = all.firstOrNull { it.id == id } ?: all.first()
+}
+
+enum class AxiomSource {
+    USER_CHOSEN,
+    OPPONENT_CHOSEN
+}
+
+enum class MarketItemCategory(val label: String) {
+    TITLE("Titles"),
+    RELIC("Battle Relics")
+}
+
+data class MarketItem(
+    val id: String,
+    val title: String,
+    val description: String,
+    val priceCredits: Int,
+    val category: MarketItemCategory,
+    val badgeText: String,
+    val isConsumable: Boolean
+)
+
+object MarketCatalog {
+    val all: List<MarketItem> = listOf(
+        MarketItem(
+            id = "title_iron_sophist",
+            title = "Iron Sophist",
+            description = "Equip the 'IRON SOPHIST' battle title across your profile and duel banners.",
+            priceCredits = 35,
+            category = MarketItemCategory.TITLE,
+            badgeText = "IRON SOPHIST",
+            isConsumable = false
+        ),
+        MarketItem(
+            id = "title_shadow_stoic",
+            title = "Shadow Stoic",
+            description = "Equip the 'SHADOW STOIC' title signaling cold precision under pressure.",
+            priceCredits = 75,
+            category = MarketItemCategory.TITLE,
+            badgeText = "SHADOW STOIC",
+            isConsumable = false
+        ),
+        MarketItem(
+            id = "title_overman_seal",
+            title = "Overman Seal",
+            description = "Equip the prestigious 'OVERMAN SEAL' distinction earned through relentless bouts.",
+            priceCredits = 140,
+            category = MarketItemCategory.TITLE,
+            badgeText = "OVERMAN SEAL",
+            isConsumable = false
+        ),
+        MarketItem(
+            id = "relic_double_credits",
+            title = "Double-Edge Ledger",
+            description = "Consumable relic: automatically doubles Credits won on your next Battle victory.",
+            priceCredits = 45,
+            category = MarketItemCategory.RELIC,
+            badgeText = "2x CREDITS",
+            isConsumable = true
+        ),
+        MarketItem(
+            id = "relic_composure_tonic",
+            title = "Composure Tonic",
+            description = "Consumable relic: reduces Sage's Rules elevation by 2 levels during intense sparring.",
+            priceCredits = 30,
+            category = MarketItemCategory.RELIC,
+            badgeText = "-2 ELEVATION",
+            isConsumable = true
+        )
+    )
+
+    fun byId(id: String): MarketItem? = all.firstOrNull { it.id == id }
+}
+
+enum class OrderEmblem(val label: String) {
+    STOIC_PILLAR("Stoic Pillar"),
+    CYNIC_LANTERN("Cynic Lantern"),
+    NIETZSCHEAN_HAMMER("Iron Hammer"),
+    JUDO_BLADE("Judo Blade");
+
+    companion object {
+        fun fromName(name: String?): OrderEmblem =
+            entries.firstOrNull { it.name == name } ?: STOIC_PILLAR
+    }
+}
+
+data class PhilosophicalOrder(
+    val id: String,
+    val name: String,
+    val motto: String,
+    val emblem: OrderEmblem,
+    val founderName: String,
+    val isCustomFounded: Boolean = false,
+    val memberCount: Int = 1,
+    val treasuryWins: Int = 0
+)
+
+object DefaultPhilosophicalOrders {
+    const val FOUND_ORDER_COST_CREDITS = 100
+    const val JOIN_ORDER_COST_CREDITS = 20
+
+    val all: List<PhilosophicalOrder> = listOf(
+        PhilosophicalOrder(
+            id = "order_stoic_porch",
+            name = "The Stoic Porch",
+            motto = "Amor Fati. Command your impulse before commanding anything else.",
+            emblem = OrderEmblem.STOIC_PILLAR,
+            founderName = "Seneca_The_Younger",
+            isCustomFounded = false,
+            memberCount = 42,
+            treasuryWins = 318
+        ),
+        PhilosophicalOrder(
+            id = "order_cynic_lantern",
+            name = "Lantern of Diogenes",
+            motto = "Carry a lamp at noon; burn every hollow platitude on sight.",
+            emblem = OrderEmblem.CYNIC_LANTERN,
+            founderName = "Diogenes_Lantern",
+            isCustomFounded = false,
+            memberCount = 29,
+            treasuryWins = 214
+        ),
+        PhilosophicalOrder(
+            id = "order_iron_hammer",
+            name = "Anvil of Zarathustra",
+            motto = "Smash borrowed idols and philosophize with a hammer.",
+            emblem = OrderEmblem.NIETZSCHEAN_HAMMER,
+            founderName = "Hypatia_Prime",
+            isCustomFounded = false,
+            memberCount = 35,
+            treasuryWins = 276
+        )
+    )
+}
+
 data class AxiomChallenge(
     val id: String,
     val axiom: String,
     val authorUsername: String,
-    val authorTier: SubscriptionTier,
+    val authorHasCrucible: Boolean,
     val authorLevel: Int,
     val challengesCount: Int = 0,
     val timestampMs: Long = System.currentTimeMillis()
@@ -231,7 +429,7 @@ object DefaultAxiomChallenges {
             id = "axiom_1",
             axiom = "Objective morality is a comforting fairy tale invented by the weak to restrain the strong.",
             authorUsername = "Marcus_Aurelius",
-            authorTier = SubscriptionTier.MENTAL_GLADIATORS,
+            authorHasCrucible = true,
             authorLevel = 15,
             challengesCount = 28
         ),
@@ -239,7 +437,7 @@ object DefaultAxiomChallenges {
             id = "axiom_2",
             axiom = "Free will is a necessary cognitive illusion: every decision is chained to biology and prior causes.",
             authorUsername = "Hypatia_Prime",
-            authorTier = SubscriptionTier.MENTAL_GLADIATORS,
+            authorHasCrucible = true,
             authorLevel = 18,
             challengesCount = 42
         ),
@@ -247,7 +445,7 @@ object DefaultAxiomChallenges {
             id = "axiom_3",
             axiom = "Pain is biologically inevitable, but emotional suffering is strictly a failure of judgment.",
             authorUsername = "Seneca_The_Younger",
-            authorTier = SubscriptionTier.MENTAL_GLADIATORS,
+            authorHasCrucible = true,
             authorLevel = 12,
             challengesCount = 19
         ),
@@ -255,7 +453,7 @@ object DefaultAxiomChallenges {
             id = "axiom_4",
             axiom = "Empathy without logical boundary is not compassion; it is reckless emotional contagion.",
             authorUsername = "Diogenes_Lantern",
-            authorTier = SubscriptionTier.MENTAL_GLADIATORS,
+            authorHasCrucible = true,
             authorLevel = 16,
             challengesCount = 35
         )
@@ -263,12 +461,18 @@ object DefaultAxiomChallenges {
 }
 
 data class ColosseumProfile(
-    val username: String = "Gladiator_Alpha",
-    val tier: SubscriptionTier = SubscriptionTier.FAILED_AUXILIARY,
+    val username: String = "Challenger_Alpha",
+    val hasCrucibleAccess: Boolean = false,
     val level: Int = 1,
     val xp: Int = 40,
     val wins: Int = 0,
     val losses: Int = 0,
+    val credits: Int = 50,
+    val ownedMarketItemIds: Set<String> = emptySet(),
+    val equippedTitle: String? = null,
+    val doubleCreditsTokens: Int = 0,
+    val composureTonics: Int = 0,
+    val currentOrder: PhilosophicalOrder? = null,
     val customAxioms: List<AxiomChallenge> = emptyList()
 ) {
     val rankTitle: String
@@ -283,24 +487,14 @@ data class ColosseumProfile(
     val progressPercent: Float
         get() = if (isInvictus) 1f else (xp.toFloat() / nextLevelXp.toFloat()).coerceIn(0f, 1f)
 
-    val overallRankProgress: Float
-        get() = if (isInvictus) {
-            1f
-        } else {
-            (((level - 1) + progressPercent) / (ColosseumRanks.MAX_LEVEL - 1).toFloat()).coerceIn(0f, 1f)
-        }
-
     val isInvictus: Boolean
         get() = level >= ColosseumRanks.MAX_LEVEL
 
     val badgeOfHonorText: String
-        get() = tier.badgeLabel
+        get() = equippedTitle ?: if (hasCrucibleAccess) "CRUCIBLE SEEKER" else "FREE CHALLENGER"
 
     val badgeBorderColor: Color
-        get() = if (tier.isPaid || level >= 5) badgeEvolutionTier.primaryColor else ObsidianBorder
-
-    val secondaryBadgeText: String
-        get() = "Lv.$level • $rankTitle"
+        get() = if (hasCrucibleAccess || level >= 5) badgeEvolutionTier.primaryColor else ObsidianBorder
 }
 
 data class DuelTurn(
@@ -317,6 +511,9 @@ data class ColosseumDuelState(
     val challengeAxiom: String,
     val opponentName: String,
     val opponentRank: String,
+    val isRandomBattle: Boolean = false,
+    val axiomSource: AxiomSource = AxiomSource.OPPONENT_CHOSEN,
+    val persona: BattlePersona? = null,
     val turns: List<DuelTurn> = emptyList(),
     val currentRound: Int = 1,
     val maxRounds: Int = 3,
@@ -324,5 +521,8 @@ data class ColosseumDuelState(
     val opponentScore: Int = 0,
     val isFinished: Boolean = false,
     val userWon: Boolean = false,
-    val isEvaluatingTurn: Boolean = false
+    val creditsEarned: Int = 0,
+    val xpEarned: Int = 0,
+    val isEvaluatingTurn: Boolean = false,
+    val errorMessage: String? = null
 )

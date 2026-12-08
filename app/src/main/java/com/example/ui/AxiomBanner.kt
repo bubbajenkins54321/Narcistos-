@@ -83,7 +83,7 @@ object Axioms {
         ),
         Axiom(
             quote = "Throwing an ad hominem is waving the white flag on your own argument.",
-            authorOrTradition = "Narcistos",
+            authorOrTradition = "Cynical Sage",
             conceptTag = "Fallacy Hunter"
         ),
         Axiom(

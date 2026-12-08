@@ -6,14 +6,21 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.ai.MarmaladeModelFamily
 import com.example.data.ai.NarcistosMode
 import com.example.data.ai.VoicePresets
 import com.example.data.colosseum.AxiomChallenge
 import com.example.data.colosseum.ColosseumProfile
 import com.example.data.colosseum.ColosseumRanks
-import com.example.data.colosseum.SubscriptionTier
+import com.example.data.colosseum.DefaultPhilosophicalOrders
+import com.example.data.colosseum.MarketItem
+import com.example.data.colosseum.MarketItemCategory
+import com.example.data.colosseum.OrderEmblem
+import com.example.data.colosseum.PhilosophicalOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.narcistosPrefs by preferencesDataStore(name = "narcistos_preferences")
 
@@ -22,10 +29,23 @@ data class NarcistosPreferences(
     val mode: NarcistosMode = NarcistosMode.ARENA_SPARRING,
     val autoSpeakEnabled: Boolean = true,
     val preferredVoicePresetId: String = VoicePresets.all.first().id,
+    val marmaladeModelFamily: MarmaladeModelFamily = MarmaladeModelFamily.AUTO,
     val preferredVoiceName: String? = null,
     val unfilteredLanguageEnabled: Boolean = false,
     val ageVerified18Plus: Boolean = false
 )
+
+enum class MarketPurchaseStatus {
+    SUCCESS,
+    INSUFFICIENT_CREDITS,
+    ALREADY_OWNED
+}
+
+enum class OrderActionStatus {
+    SUCCESS,
+    INSUFFICIENT_CREDITS,
+    INVALID_INPUT
+}
 
 class UserPreferencesDataStore(private val context: Context) {
     private object Keys {
@@ -33,21 +53,28 @@ class UserPreferencesDataStore(private val context: Context) {
         val NARCISTOS_MODE = stringPreferencesKey("narcistos_mode")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_enabled")
         val VOICE_PRESET_ID = stringPreferencesKey("preferred_voice_preset_id")
+        val MARMALADE_MODEL_FAMILY = stringPreferencesKey("marmalade_model_family")
         val PREFERRED_VOICE = stringPreferencesKey("preferred_voice_name")
         val UNFILTERED_LANGUAGE = booleanPreferencesKey("unfiltered_language_enabled")
         val AGE_VERIFIED_18_PLUS = booleanPreferencesKey("age_verified_18_plus")
 
         val COLOSSEUM_USERNAME = stringPreferencesKey("colosseum_username")
-        val COLOSSEUM_TIER = stringPreferencesKey("colosseum_tier")
+        val CRUCIBLE_UNLOCKED = booleanPreferencesKey("crucible_unlocked")
         val COLOSSEUM_LEVEL = intPreferencesKey("colosseum_level")
         val COLOSSEUM_XP = intPreferencesKey("colosseum_xp")
         val COLOSSEUM_WINS = intPreferencesKey("colosseum_wins")
         val COLOSSEUM_LOSSES = intPreferencesKey("colosseum_losses")
         val COLOSSEUM_CUSTOM_AXIOMS = stringPreferencesKey("colosseum_custom_axioms_json")
 
+        val CREDITS_BALANCE = intPreferencesKey("sage_credits_balance")
+        val OWNED_MARKET_ITEMS = stringPreferencesKey("owned_market_items_json")
+        val EQUIPPED_TITLE = stringPreferencesKey("equipped_market_title")
+        val DOUBLE_CREDITS_TOKENS = intPreferencesKey("double_credits_tokens")
+        val COMPOSURE_TONICS = intPreferencesKey("composure_tonics")
+        val CURRENT_ORDER_JSON = stringPreferencesKey("current_philosophical_order_json")
+
         // Legacy keys for seamless migration
         val LEGACY_COLISEUM_USERNAME = stringPreferencesKey("coliseum_username")
-        val LEGACY_COLISEUM_TIER = stringPreferencesKey("coliseum_tier")
         val LEGACY_COLISEUM_LEVEL = intPreferencesKey("coliseum_level")
         val LEGACY_COLISEUM_XP = intPreferencesKey("coliseum_xp")
         val LEGACY_COLISEUM_WINS = intPreferencesKey("coliseum_wins")
@@ -63,6 +90,7 @@ class UserPreferencesDataStore(private val context: Context) {
             mode = NarcistosMode.fromName(prefs[Keys.NARCISTOS_MODE]),
             autoSpeakEnabled = prefs[Keys.AUTO_SPEAK] ?: true,
             preferredVoicePresetId = prefs[Keys.VOICE_PRESET_ID] ?: VoicePresets.all.first().id,
+            marmaladeModelFamily = MarmaladeModelFamily.fromName(prefs[Keys.MARMALADE_MODEL_FAMILY]),
             preferredVoiceName = prefs[Keys.PREFERRED_VOICE],
             unfilteredLanguageEnabled = unfiltered,
             ageVerified18Plus = ageVerified
@@ -72,10 +100,8 @@ class UserPreferencesDataStore(private val context: Context) {
     val colosseumProfile: Flow<ColosseumProfile> = context.narcistosPrefs.data.map { prefs ->
         val username = prefs[Keys.COLOSSEUM_USERNAME]
             ?: prefs[Keys.LEGACY_COLISEUM_USERNAME]
-            ?: "Gladiator_Alpha"
-        val tier = SubscriptionTier.fromName(
-            prefs[Keys.COLOSSEUM_TIER] ?: prefs[Keys.LEGACY_COLISEUM_TIER]
-        )
+            ?: "Challenger_Alpha"
+        val hasCrucibleAccess = prefs[Keys.CRUCIBLE_UNLOCKED] ?: false
         val level = (prefs[Keys.COLOSSEUM_LEVEL] ?: prefs[Keys.LEGACY_COLISEUM_LEVEL] ?: 1)
             .coerceIn(ColosseumRanks.MIN_LEVEL, ColosseumRanks.MAX_LEVEL)
         val xp = (prefs[Keys.COLOSSEUM_XP] ?: prefs[Keys.LEGACY_COLISEUM_XP] ?: 40)
@@ -84,6 +110,12 @@ class UserPreferencesDataStore(private val context: Context) {
             .coerceAtLeast(0)
         val losses = (prefs[Keys.COLOSSEUM_LOSSES] ?: prefs[Keys.LEGACY_COLISEUM_LOSSES] ?: 0)
             .coerceAtLeast(0)
+        val credits = (prefs[Keys.CREDITS_BALANCE] ?: DEFAULT_STARTING_CREDITS).coerceAtLeast(0)
+        val ownedItems = parseStringSetJson(prefs[Keys.OWNED_MARKET_ITEMS] ?: "[]")
+        val equippedTitle = prefs[Keys.EQUIPPED_TITLE]
+        val doubleTokens = (prefs[Keys.DOUBLE_CREDITS_TOKENS] ?: 0).coerceAtLeast(0)
+        val tonics = (prefs[Keys.COMPOSURE_TONICS] ?: 0).coerceAtLeast(0)
+        val currentOrder = prefs[Keys.CURRENT_ORDER_JSON]?.let(::parseOrderJson)
         val customJson = prefs[Keys.COLOSSEUM_CUSTOM_AXIOMS]
             ?: prefs[Keys.LEGACY_COLISEUM_CUSTOM_AXIOMS]
             ?: "[]"
@@ -91,11 +123,17 @@ class UserPreferencesDataStore(private val context: Context) {
 
         ColosseumProfile(
             username = username,
-            tier = tier,
+            hasCrucibleAccess = hasCrucibleAccess,
             level = level,
             xp = xp,
             wins = wins,
             losses = losses,
+            credits = credits,
+            ownedMarketItemIds = ownedItems,
+            equippedTitle = equippedTitle,
+            doubleCreditsTokens = doubleTokens,
+            composureTonics = tonics,
+            currentOrder = currentOrder,
             customAxioms = customAxioms
         )
     }
@@ -125,6 +163,13 @@ class UserPreferencesDataStore(private val context: Context) {
         }
     }
 
+    suspend fun setMarmaladeModelFamily(family: MarmaladeModelFamily) {
+        context.narcistosPrefs.edit { prefs ->
+            prefs[Keys.MARMALADE_MODEL_FAMILY] = family.name
+            prefs.remove(Keys.PREFERRED_VOICE)
+        }
+    }
+
     suspend fun setPreferredVoiceName(voiceName: String?) {
         context.narcistosPrefs.edit { prefs ->
             if (voiceName.isNullOrBlank()) {
@@ -149,14 +194,14 @@ class UserPreferencesDataStore(private val context: Context) {
         }
     }
 
-    suspend fun setColosseumTier(tier: SubscriptionTier) {
+    suspend fun setCrucibleAccess(unlocked: Boolean) {
         context.narcistosPrefs.edit { prefs ->
-            prefs[Keys.COLOSSEUM_TIER] = tier.name
+            prefs[Keys.CRUCIBLE_UNLOCKED] = unlocked
         }
     }
 
     suspend fun setColosseumUsername(username: String) {
-        val clean = username.trim().take(20).ifBlank { "Gladiator_Alpha" }
+        val clean = username.trim().take(20).ifBlank { "Challenger_Alpha" }
         context.narcistosPrefs.edit { prefs ->
             prefs[Keys.COLOSSEUM_USERNAME] = clean
         }
@@ -188,7 +233,12 @@ class UserPreferencesDataStore(private val context: Context) {
         }
     }
 
-    suspend fun recordDuelOutcome(userWon: Boolean, earnedXp: Int) {
+    suspend fun recordDuelOutcome(
+        userWon: Boolean,
+        earnedXp: Int,
+        earnedCredits: Int,
+        consumeDoubleCreditsToken: Boolean = false
+    ) {
         context.narcistosPrefs.edit { prefs ->
             val currentLvl = (prefs[Keys.COLOSSEUM_LEVEL] ?: prefs[Keys.LEGACY_COLISEUM_LEVEL] ?: 1)
                 .coerceIn(ColosseumRanks.MIN_LEVEL, ColosseumRanks.MAX_LEVEL)
@@ -212,32 +262,166 @@ class UserPreferencesDataStore(private val context: Context) {
                 newXp = ColosseumRanks.xpRequiredForLevel(ColosseumRanks.MAX_LEVEL)
             }
 
+            val currentCredits = (prefs[Keys.CREDITS_BALANCE] ?: DEFAULT_STARTING_CREDITS).coerceAtLeast(0)
             prefs[Keys.COLOSSEUM_LEVEL] = newLvl
             prefs[Keys.COLOSSEUM_XP] = newXp
             prefs[Keys.COLOSSEUM_WINS] = wins
             prefs[Keys.COLOSSEUM_LOSSES] = losses
+            prefs[Keys.CREDITS_BALANCE] = currentCredits + earnedCredits.coerceAtLeast(0)
+
+            if (consumeDoubleCreditsToken) {
+                val existingTokens = (prefs[Keys.DOUBLE_CREDITS_TOKENS] ?: 0).coerceAtLeast(0)
+                prefs[Keys.DOUBLE_CREDITS_TOKENS] = (existingTokens - 1).coerceAtLeast(0)
+            }
+
+            if (userWon) {
+                val existingOrder = prefs[Keys.CURRENT_ORDER_JSON]?.let(::parseOrderJson)
+                if (existingOrder != null) {
+                    val updatedOrder = existingOrder.copy(treasuryWins = existingOrder.treasuryWins + 1)
+                    prefs[Keys.CURRENT_ORDER_JSON] = serializeOrderJson(updatedOrder)
+                }
+            }
+        }
+    }
+
+    suspend fun purchaseMarketItem(item: MarketItem): MarketPurchaseStatus {
+        var result = MarketPurchaseStatus.INSUFFICIENT_CREDITS
+        context.narcistosPrefs.edit { prefs ->
+            val currentCredits = (prefs[Keys.CREDITS_BALANCE] ?: DEFAULT_STARTING_CREDITS).coerceAtLeast(0)
+            val owned = parseStringSetJson(prefs[Keys.OWNED_MARKET_ITEMS] ?: "[]").toMutableSet()
+
+            if (!item.isConsumable && item.id in owned) {
+                result = MarketPurchaseStatus.ALREADY_OWNED
+                return@edit
+            }
+            if (currentCredits < item.priceCredits) {
+                result = MarketPurchaseStatus.INSUFFICIENT_CREDITS
+                return@edit
+            }
+
+            prefs[Keys.CREDITS_BALANCE] = currentCredits - item.priceCredits
+            if (item.category == MarketItemCategory.TITLE) {
+                owned += item.id
+                prefs[Keys.OWNED_MARKET_ITEMS] = serializeStringSetJson(owned)
+                prefs[Keys.EQUIPPED_TITLE] = item.badgeText
+            } else {
+                when (item.id) {
+                    "relic_double_credits" -> {
+                        val existing = (prefs[Keys.DOUBLE_CREDITS_TOKENS] ?: 0).coerceAtLeast(0)
+                        prefs[Keys.DOUBLE_CREDITS_TOKENS] = existing + 1
+                    }
+                    "relic_composure_tonic" -> {
+                        val existing = (prefs[Keys.COMPOSURE_TONICS] ?: 0).coerceAtLeast(0)
+                        prefs[Keys.COMPOSURE_TONICS] = existing + 1
+                    }
+                    else -> {
+                        owned += item.id
+                        prefs[Keys.OWNED_MARKET_ITEMS] = serializeStringSetJson(owned)
+                    }
+                }
+            }
+            result = MarketPurchaseStatus.SUCCESS
+        }
+        return result
+    }
+
+    suspend fun equipTitle(titleBadge: String?) {
+        context.narcistosPrefs.edit { prefs ->
+            if (titleBadge.isNullOrBlank()) {
+                prefs.remove(Keys.EQUIPPED_TITLE)
+            } else {
+                prefs[Keys.EQUIPPED_TITLE] = titleBadge
+            }
+        }
+    }
+
+    suspend fun consumeComposureTonic(): Boolean {
+        var consumed = false
+        context.narcistosPrefs.edit { prefs ->
+            val count = (prefs[Keys.COMPOSURE_TONICS] ?: 0).coerceAtLeast(0)
+            if (count > 0) {
+                prefs[Keys.COMPOSURE_TONICS] = count - 1
+                consumed = true
+            }
+        }
+        return consumed
+    }
+
+    suspend fun foundPhilosophicalOrder(
+        name: String,
+        motto: String,
+        emblem: OrderEmblem,
+        founderName: String
+    ): OrderActionStatus {
+        val cleanName = name.trim().take(28)
+        val cleanMotto = motto.trim().take(90)
+        if (cleanName.length < 3 || cleanMotto.length < 4) {
+            return OrderActionStatus.INVALID_INPUT
+        }
+
+        var status = OrderActionStatus.INSUFFICIENT_CREDITS
+        context.narcistosPrefs.edit { prefs ->
+            val currentCredits = (prefs[Keys.CREDITS_BALANCE] ?: DEFAULT_STARTING_CREDITS).coerceAtLeast(0)
+            if (currentCredits < DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS) {
+                status = OrderActionStatus.INSUFFICIENT_CREDITS
+                return@edit
+            }
+            val newOrder = PhilosophicalOrder(
+                id = "custom_order_${System.currentTimeMillis()}",
+                name = cleanName,
+                motto = cleanMotto,
+                emblem = emblem,
+                founderName = founderName.ifBlank { "Challenger_Alpha" },
+                isCustomFounded = true,
+                memberCount = 1,
+                treasuryWins = prefs[Keys.COLOSSEUM_WINS] ?: 0
+            )
+            prefs[Keys.CREDITS_BALANCE] = currentCredits - DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS
+            prefs[Keys.CURRENT_ORDER_JSON] = serializeOrderJson(newOrder)
+            status = OrderActionStatus.SUCCESS
+        }
+        return status
+    }
+
+    suspend fun joinPhilosophicalOrder(order: PhilosophicalOrder): OrderActionStatus {
+        var status = OrderActionStatus.INSUFFICIENT_CREDITS
+        context.narcistosPrefs.edit { prefs ->
+            val currentCredits = (prefs[Keys.CREDITS_BALANCE] ?: DEFAULT_STARTING_CREDITS).coerceAtLeast(0)
+            if (currentCredits < DefaultPhilosophicalOrders.JOIN_ORDER_COST_CREDITS) {
+                status = OrderActionStatus.INSUFFICIENT_CREDITS
+                return@edit
+            }
+            val joined = order.copy(memberCount = order.memberCount + 1)
+            prefs[Keys.CREDITS_BALANCE] = currentCredits - DefaultPhilosophicalOrders.JOIN_ORDER_COST_CREDITS
+            prefs[Keys.CURRENT_ORDER_JSON] = serializeOrderJson(joined)
+            status = OrderActionStatus.SUCCESS
+        }
+        return status
+    }
+
+    suspend fun leavePhilosophicalOrder() {
+        context.narcistosPrefs.edit { prefs ->
+            prefs.remove(Keys.CURRENT_ORDER_JSON)
         }
     }
 
     suspend fun addCustomAxiomChallenge(axiomText: String, authorName: String, authorLevel: Int): Boolean {
         var success = false
         context.narcistosPrefs.edit { prefs ->
-            val tier = SubscriptionTier.fromName(
-                prefs[Keys.COLOSSEUM_TIER] ?: prefs[Keys.LEGACY_COLISEUM_TIER]
-            )
-            if (!tier.isPaid) {
+            val hasCrucible = prefs[Keys.CRUCIBLE_UNLOCKED] ?: false
+            if (!hasCrucible) {
                 success = false
                 return@edit
             }
             val existingJson = prefs[Keys.COLOSSEUM_CUSTOM_AXIOMS]
                 ?: prefs[Keys.LEGACY_COLISEUM_CUSTOM_AXIOMS]
                 ?: "[]"
-            val array = runCatching { org.json.JSONArray(existingJson) }.getOrDefault(org.json.JSONArray())
-            val obj = org.json.JSONObject().apply {
+            val array = runCatching { JSONArray(existingJson) }.getOrDefault(JSONArray())
+            val obj = JSONObject().apply {
                 put("id", "custom_${System.currentTimeMillis()}")
                 put("axiom", axiomText.trim())
                 put("authorUsername", authorName)
-                put("authorTier", tier.name)
+                put("authorHasCrucible", true)
                 put("authorLevel", authorLevel)
                 put("challengesCount", 0)
                 put("timestampMs", System.currentTimeMillis())
@@ -249,21 +433,78 @@ class UserPreferencesDataStore(private val context: Context) {
         return success
     }
 
+    internal suspend fun clearAll() {
+        context.narcistosPrefs.edit { it.clear() }
+    }
+
     private fun parseCustomAxiomsJson(json: String): List<AxiomChallenge> {
         return runCatching {
-            val array = org.json.JSONArray(json)
+            val array = JSONArray(json)
             List(array.length()) { i ->
                 val obj = array.getJSONObject(i)
                 AxiomChallenge(
                     id = obj.optString("id", "custom_$i"),
                     axiom = obj.optString("axiom", ""),
-                    authorUsername = obj.optString("authorUsername", "Gladiator"),
-                    authorTier = SubscriptionTier.fromName(obj.optString("authorTier")),
+                    authorUsername = obj.optString("authorUsername", "Challenger"),
+                    authorHasCrucible = obj.optBoolean("authorHasCrucible", true),
                     authorLevel = obj.optInt("authorLevel", 1),
                     challengesCount = obj.optInt("challengesCount", 0),
                     timestampMs = obj.optLong("timestampMs", System.currentTimeMillis())
                 )
             }.filter { it.axiom.isNotBlank() }
         }.getOrDefault(emptyList())
+    }
+
+    private fun parseStringSetJson(json: String): Set<String> {
+        return runCatching {
+            val array = JSONArray(json)
+            buildSet {
+                for (i in 0 until array.length()) {
+                    val value = array.optString(i)
+                    if (value.isNotBlank()) add(value)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    private fun serializeStringSetJson(items: Set<String>): String {
+        return JSONArray().apply {
+            items.forEach { put(it) }
+        }.toString()
+    }
+
+    private fun parseOrderJson(json: String): PhilosophicalOrder? {
+        return runCatching {
+            val obj = JSONObject(json)
+            val name = obj.optString("name", "")
+            if (name.isBlank()) return@runCatching null
+            PhilosophicalOrder(
+                id = obj.optString("id", "order_custom"),
+                name = name,
+                motto = obj.optString("motto", ""),
+                emblem = OrderEmblem.fromName(obj.optString("emblem")),
+                founderName = obj.optString("founderName", "Challenger_Alpha"),
+                isCustomFounded = obj.optBoolean("isCustomFounded", false),
+                memberCount = obj.optInt("memberCount", 1),
+                treasuryWins = obj.optInt("treasuryWins", 0)
+            )
+        }.getOrNull()
+    }
+
+    private fun serializeOrderJson(order: PhilosophicalOrder): String {
+        return JSONObject().apply {
+            put("id", order.id)
+            put("name", order.name)
+            put("motto", order.motto)
+            put("emblem", order.emblem.name)
+            put("founderName", order.founderName)
+            put("isCustomFounded", order.isCustomFounded)
+            put("memberCount", order.memberCount)
+            put("treasuryWins", order.treasuryWins)
+        }.toString()
+    }
+
+    companion object {
+        const val DEFAULT_STARTING_CREDITS = 50
     }
 }

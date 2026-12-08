@@ -10,23 +10,30 @@ data class NarcistosTurnResult(
     val reply: String
 )
 
+data class DuelTurnEvaluation(
+    val userScoreDelta: Int,
+    val opponentScoreDelta: Int,
+    val judoFeedback: String,
+    val rebuttal: String
+)
+
 enum class NarcistosMode(
     val title: String,
     val shortLabel: String,
     val description: String
 ) {
     ARENA_SPARRING(
-        title = "Arena Sparring",
-        shortLabel = "Arena",
+        title = "Sage Debate",
+        shortLabel = "Debate",
         description = "Adversarial philosophical combat, fallacy hunting, and Word Judo."
     ),
     STUDY_GUIDE(
-        title = "Study Guide",
+        title = "Study Partner",
         shortLabel = "Study",
         description = "Intense 2 AM library study partner: peels back concepts via Socratic contrast."
     ),
     PERSONAL_ASSISTANT(
-        title = "Personal Assistant",
+        title = "Stoic Aide",
         shortLabel = "Assistant",
         description = "Blunt Stoic executive aide for planning, writing, and problem-solving without fluff."
     );
@@ -42,13 +49,46 @@ enum class VoiceGender {
     FEMALE
 }
 
+enum class MarmaladeModelFamily(
+    val displayName: String,
+    val badgeLabel: String,
+    val description: String
+) {
+    AUTO(
+        displayName = "Auto Match",
+        badgeLabel = "Auto",
+        description = "Matches each persona across Kitten Nano, Kokoro TTS, and Pocket TTS."
+    ),
+    KITTEN_NANO(
+        displayName = "Kitten Nano",
+        badgeLabel = "Kitten Nano",
+        description = "Ultra-lightweight offline Marmalade English synthesis."
+    ),
+    KOKORO_TTS(
+        displayName = "Kokoro TTS",
+        badgeLabel = "Kokoro TTS",
+        description = "High-clarity multilingual Marmalade neural voice models."
+    ),
+    POCKET_TTS(
+        displayName = "Pocket TTS",
+        badgeLabel = "Pocket TTS",
+        description = "Kyutai Labs expressive conversational Marmalade voice models."
+    );
+
+    companion object {
+        fun fromName(name: String?): MarmaladeModelFamily =
+            entries.firstOrNull { it.name == name } ?: AUTO
+    }
+}
+
 data class VoicePreset(
     val id: String,
     val label: String,
     val gender: VoiceGender,
     val accentCode: String,
     val accentLabel: String,
-    val geminiVoiceName: String,
+    val marmaladeModel: MarmaladeModelFamily,
+    val marmaladeVoiceHint: String,
     val voiceCharacteristic: String,
     val bcp47Locale: String,
     val styleDirection: String
@@ -62,8 +102,9 @@ object VoicePresets {
             gender = VoiceGender.MALE,
             accentCode = "GB",
             accentLabel = "British",
-            geminiVoiceName = "Charon",
-            voiceCharacteristic = "Charon • Calm & Dry",
+            marmaladeModel = MarmaladeModelFamily.KOKORO_TTS,
+            marmaladeVoiceHint = "bm_george",
+            voiceCharacteristic = "Kokoro TTS • Calm & Dry",
             bcp47Locale = "en-GB",
             styleDirection = "Natural British English accent, calm Stoic composure, dry wit, unhurried crisp pacing"
         ),
@@ -73,8 +114,9 @@ object VoicePresets {
             gender = VoiceGender.FEMALE,
             accentCode = "GB",
             accentLabel = "British",
-            geminiVoiceName = "Kore",
-            voiceCharacteristic = "Kore • Firm & Sharp",
+            marmaladeModel = MarmaladeModelFamily.KOKORO_TTS,
+            marmaladeVoiceHint = "bf_emma",
+            voiceCharacteristic = "Kokoro TTS • Firm & Sharp",
             bcp47Locale = "en-GB",
             styleDirection = "Natural British English accent, firm intellectual authority, poised wry edge"
         ),
@@ -84,8 +126,9 @@ object VoicePresets {
             gender = VoiceGender.MALE,
             accentCode = "US",
             accentLabel = "American",
-            geminiVoiceName = "Orus",
-            voiceCharacteristic = "Orus • Firm & Resonant",
+            marmaladeModel = MarmaladeModelFamily.POCKET_TTS,
+            marmaladeVoiceHint = "pocket_orion",
+            voiceCharacteristic = "Pocket TTS • Firm & Resonant",
             bcp47Locale = "en-US",
             styleDirection = "Natural American English accent, grounded resonant weight, sardonic clarity"
         ),
@@ -95,8 +138,9 @@ object VoicePresets {
             gender = VoiceGender.FEMALE,
             accentCode = "US",
             accentLabel = "American",
-            geminiVoiceName = "Despina",
-            voiceCharacteristic = "Despina • Smooth & Incisive",
+            marmaladeModel = MarmaladeModelFamily.POCKET_TTS,
+            marmaladeVoiceHint = "alba",
+            voiceCharacteristic = "Pocket TTS (Alba) • Smooth & Incisive",
             bcp47Locale = "en-US",
             styleDirection = "Natural American English accent, smooth conversational cadence, sharp analytical poise"
         ),
@@ -106,8 +150,9 @@ object VoicePresets {
             gender = VoiceGender.MALE,
             accentCode = "AU",
             accentLabel = "Australian",
-            geminiVoiceName = "Algenib",
-            voiceCharacteristic = "Algenib • Gravelly & Blunt",
+            marmaladeModel = MarmaladeModelFamily.KITTEN_NANO,
+            marmaladeVoiceHint = "kitten_nano_m",
+            voiceCharacteristic = "Kitten Nano • Gravelly & Blunt",
             bcp47Locale = "en-AU",
             styleDirection = "Natural Australian English accent, gravelly blunt candor, dry irreverent humor"
         ),
@@ -117,8 +162,9 @@ object VoicePresets {
             gender = VoiceGender.FEMALE,
             accentCode = "AU",
             accentLabel = "Australian",
-            geminiVoiceName = "Aoede",
-            voiceCharacteristic = "Aoede • Breezy & Cutting",
+            marmaladeModel = MarmaladeModelFamily.KITTEN_NANO,
+            marmaladeVoiceHint = "kitten_nano_f",
+            voiceCharacteristic = "Kitten Nano • Breezy & Cutting",
             bcp47Locale = "en-AU",
             styleDirection = "Natural Australian English accent, effortless natural cadence, sharp teasing irony"
         ),
@@ -128,8 +174,9 @@ object VoicePresets {
             gender = VoiceGender.MALE,
             accentCode = "IN",
             accentLabel = "Indian",
-            geminiVoiceName = "Fenrir",
-            voiceCharacteristic = "Fenrir • Energetic & Crisp",
+            marmaladeModel = MarmaladeModelFamily.KOKORO_TTS,
+            marmaladeVoiceHint = "am_adam",
+            voiceCharacteristic = "Kokoro TTS • Energetic & Crisp",
             bcp47Locale = "en-IN",
             styleDirection = "Natural Indian English accent, crisp articulation, incisive philosophical intensity"
         ),
@@ -139,8 +186,9 @@ object VoicePresets {
             gender = VoiceGender.FEMALE,
             accentCode = "IE",
             accentLabel = "Irish",
-            geminiVoiceName = "Gacrux",
-            voiceCharacteristic = "Gacrux • Mature & Wry",
+            marmaladeModel = MarmaladeModelFamily.KOKORO_TTS,
+            marmaladeVoiceHint = "af_heart",
+            voiceCharacteristic = "Kokoro TTS (Heart) • Mature & Wry",
             bcp47Locale = "en-IE",
             styleDirection = "Natural Irish English accent, mature expressive warmth with wry philosophical edge"
         )

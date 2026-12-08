@@ -53,6 +53,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
@@ -61,7 +62,10 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsKabaddi
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -110,15 +114,27 @@ import com.example.data.colosseum.MainNavigationTab
 import com.example.ui.colosseum.ColosseumDuelScreen
 import com.example.ui.colosseum.ColosseumScreen
 import com.example.ui.colosseum.CompactUserBadgePill
+import com.example.ui.market.BattleSetupDialog
+import com.example.ui.market.MarketAndOrdersModal
+import com.example.ui.theme.AmberFallacy
+import com.example.ui.theme.CobaltJudo
 import com.example.ui.theme.CrimsonAccent
 import com.example.ui.theme.CrimsonDim
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.SageCalm
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+
+private enum class PendingVoiceAction {
+    NONE,
+    MIC_TOGGLE,
+    LIVE_TOGGLE,
+    INTERRUPT_AND_LISTEN
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -139,9 +155,9 @@ fun ChatScreen(viewModel: SparringViewModel) {
         }
     }
 
-    val subscribeAction: () -> Unit = {
+    val unlockCrucibleAction: () -> Unit = {
         context.findActivity()?.let { activity ->
-            viewModel.subscribeMentalGladiators(activity)
+            viewModel.unlockCrucibleAccess(activity)
         }
     }
 
@@ -149,29 +165,71 @@ fun ChatScreen(viewModel: SparringViewModel) {
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var showArenaRulesModal by rememberSaveable { mutableStateOf(false) }
     var showAgeGateDialog by rememberSaveable { mutableStateOf(false) }
+    var showBattleSetupDialog by rememberSaveable { mutableStateOf(false) }
+    var showMarketAndOrdersModal by rememberSaveable { mutableStateOf(false) }
     var micPermissionError by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingVoiceAction by rememberSaveable { mutableStateOf(PendingVoiceAction.NONE) }
 
     val micDeniedMsg = stringResource(R.string.error_mic_permission)
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val action = pendingVoiceAction
+        pendingVoiceAction = PendingVoiceAction.NONE
         if (granted) {
             micPermissionError = null
-            viewModel.toggleVoiceListening()
+            when (action) {
+                PendingVoiceAction.MIC_TOGGLE -> viewModel.toggleVoiceListening()
+                PendingVoiceAction.LIVE_TOGGLE -> viewModel.toggleLiveConversation()
+                PendingVoiceAction.INTERRUPT_AND_LISTEN -> viewModel.interruptAndListen()
+                PendingVoiceAction.NONE -> viewModel.toggleVoiceListening()
+            }
         } else {
             micPermissionError = micDeniedMsg
         }
     }
 
-    val handleMicClick: () -> Unit = {
+    val runWithMicPermission: (PendingVoiceAction, () -> Unit) -> Unit = { action, block ->
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (hasPermission) {
             micPermissionError = null
-            viewModel.toggleVoiceListening()
+            block()
         } else {
+            pendingVoiceAction = action
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val handleMicClick: () -> Unit = {
+        runWithMicPermission(PendingVoiceAction.MIC_TOGGLE) {
+            viewModel.toggleVoiceListening()
+        }
+    }
+
+    val handleLiveToggleClick: () -> Unit = {
+        if (uiState.isLiveConversationActive) {
+            viewModel.stopLiveConversation()
+        } else {
+            runWithMicPermission(PendingVoiceAction.LIVE_TOGGLE) {
+                viewModel.startLiveConversation()
+            }
+        }
+    }
+
+    val handleInterruptClick: () -> Unit = {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPermission) {
+            micPermissionError = null
+            viewModel.interruptAndListen()
+        } else {
+            viewModel.stopSpeaking()
+            pendingVoiceAction = PendingVoiceAction.INTERRUPT_AND_LISTEN
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -200,29 +258,28 @@ fun ChatScreen(viewModel: SparringViewModel) {
                 )
             )
     ) {
-        if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) {
-            if (uiState.activeDuel != null) {
-                ColosseumDuelScreen(
-                    duelState = uiState.activeDuel!!,
-                    profile = uiState.colosseumProfile,
-                    onSendArgument = viewModel::sendDuelArgument,
-                    onExitDuel = viewModel::exitDuel
-                )
-            } else {
-                ColosseumScreen(
-                    profile = uiState.colosseumProfile,
-                    billingState = uiState.billingState,
-                    onStartDuel = viewModel::startDuel,
-                    onSubscribeMentalGladiators = subscribeAction,
-                    onRestorePurchases = viewModel::restorePlayPurchases,
-                    onManageSubscription = { viewModel.openManageSubscription(context) },
-                    onSubmitAxiom = viewModel::submitAxiomChallenge,
-                    onUpdateUsername = viewModel::setColosseumUsername,
-                    onBackToChat = { viewModel.selectMainTab(MainNavigationTab.MENTOR_CHAT) },
-                    noticeText = uiState.axiomNotice,
-                    onDismissNotice = viewModel::dismissAxiomNotice
-                )
-            }
+        if (uiState.activeDuel != null) {
+            ColosseumDuelScreen(
+                duelState = uiState.activeDuel!!,
+                profile = uiState.colosseumProfile,
+                onSendArgument = viewModel::sendDuelArgument,
+                onExitDuel = viewModel::exitDuel
+            )
+        } else if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) {
+            ColosseumScreen(
+                profile = uiState.colosseumProfile,
+                billingState = uiState.billingState,
+                onStartDuel = viewModel::startDuel,
+                onUnlockCruciblePlay = unlockCrucibleAction,
+                onRestorePurchases = viewModel::restorePlayPurchases,
+                onOpenRandomBattle = { showBattleSetupDialog = true },
+                onOpenMarket = { showMarketAndOrdersModal = true },
+                onSubmitAxiom = viewModel::submitAxiomChallenge,
+                onUpdateUsername = viewModel::setColosseumUsername,
+                onBackToChat = { viewModel.selectMainTab(MainNavigationTab.MENTOR_CHAT) },
+                noticeText = uiState.axiomNotice,
+                onDismissNotice = viewModel::dismissAxiomNotice
+            )
         } else {
             Scaffold(
                 containerColor = Color.Transparent,
@@ -233,9 +290,11 @@ fun ChatScreen(viewModel: SparringViewModel) {
                         onSelectMainTab = viewModel::selectMainTab,
                         onModeSelected = viewModel::setMode,
                         onToggleUnfiltered = handleUnfilteredToggle,
+                        onOpenBattleSetup = { showBattleSetupDialog = true },
+                        onOpenMarket = { showMarketAndOrdersModal = true },
                         onOpenArenaRules = { showArenaRulesModal = true },
                         onOpenSettings = { showSettingsSheet = true },
-                        onStopSpeaking = viewModel::stopSpeaking
+                        onInterrupt = handleInterruptClick
                     )
                 },
                 bottomBar = {
@@ -247,6 +306,9 @@ fun ChatScreen(viewModel: SparringViewModel) {
                             isListening = uiState.voiceState.isListening,
                             isSynthesizingVoice = uiState.voiceState.isSynthesizingVoice,
                             isSpeaking = uiState.voiceState.isSpeaking,
+                            isLiveConversationActive = uiState.isLiveConversationActive,
+                            isUsingMarmalade = uiState.voiceState.isUsingMarmalade,
+                            activeEngineLabel = uiState.voiceState.activeEngineLabel,
                             partialTranscript = uiState.voiceState.partialTranscript,
                             onSend = {
                                 if (inputText.isNotBlank()) {
@@ -254,7 +316,9 @@ fun ChatScreen(viewModel: SparringViewModel) {
                                     inputText = ""
                                 }
                             },
-                            onMicTap = handleMicClick
+                            onMicTap = handleMicClick,
+                            onToggleLiveConversation = handleLiveToggleClick,
+                            onInterrupt = handleInterruptClick
                         )
                     }
                 }
@@ -391,12 +455,18 @@ fun ChatScreen(viewModel: SparringViewModel) {
                     onDialChange = viewModel::setPersonalityDial,
                     onRequestToggleUnfiltered = handleUnfilteredToggle,
                     onAutoSpeakToggle = viewModel::setAutoSpeakEnabled,
+                    onMarmaladeModelSelected = viewModel::setMarmaladeModelFamily,
                     onVoicePresetSelected = viewModel::setVoicePreset,
                     onVoiceSelected = viewModel::setPreferredVoiceName,
                     onTestVoice = viewModel::testVoiceSample,
-                    onSubscribeMentalGladiators = subscribeAction,
+                    onRefreshVoiceEngine = viewModel::refreshVoiceEngine,
+                    onOpenTtsSettings = { viewModel.openSystemTtsSettings(context) },
+                    onUnlockCruciblePlay = unlockCrucibleAction,
                     onRestorePurchases = viewModel::restorePlayPurchases,
-                    onManageSubscription = { viewModel.openManageSubscription(context) },
+                    onOpenMarket = {
+                        showSettingsSheet = false
+                        showMarketAndOrdersModal = true
+                    },
                     onResetThread = {
                         viewModel.resetSparringThread()
                         showSettingsSheet = false
@@ -404,6 +474,36 @@ fun ChatScreen(viewModel: SparringViewModel) {
                     onClose = { showSettingsSheet = false }
                 )
             }
+        }
+
+        if (showBattleSetupDialog) {
+            BattleSetupDialog(
+                profile = uiState.colosseumProfile,
+                onStartBattle = { persona, source, axiomText ->
+                    val started = viewModel.startRandomPersonaBattle(persona, source, axiomText)
+                    if (started) {
+                        showBattleSetupDialog = false
+                    }
+                    started
+                },
+                onDismiss = { showBattleSetupDialog = false }
+            )
+        }
+
+        if (showMarketAndOrdersModal) {
+            MarketAndOrdersModal(
+                profile = uiState.colosseumProfile,
+                arenaRulesLevel = uiState.arenaRulesLevel,
+                marketNotice = uiState.marketNotice,
+                onPurchaseItem = viewModel::purchaseMarketItem,
+                onEquipTitle = viewModel::equipMarketTitle,
+                onUseComposureTonic = viewModel::useComposureTonic,
+                onFoundOrder = viewModel::foundPhilosophicalOrder,
+                onJoinOrder = viewModel::joinPhilosophicalOrder,
+                onLeaveOrder = viewModel::leavePhilosophicalOrder,
+                onDismissNotice = viewModel::dismissMarketNotice,
+                onDismiss = { showMarketAndOrdersModal = false }
+            )
         }
 
         if (showAgeGateDialog) {
@@ -421,12 +521,17 @@ private fun NarcistosTopBar(
     onSelectMainTab: (MainNavigationTab) -> Unit,
     onModeSelected: (NarcistosMode) -> Unit,
     onToggleUnfiltered: (Boolean) -> Unit,
+    onOpenBattleSetup: () -> Unit,
+    onOpenMarket: () -> Unit,
     onOpenArenaRules: () -> Unit,
     onOpenSettings: () -> Unit,
-    onStopSpeaking: () -> Unit
+    onInterrupt: () -> Unit
 ) {
     val dialProfile = DialProfiles.forLevel(uiState.personalityDial)
     val arenaTint = arenaAccentColor(uiState.arenaRulesLevel)
+    val canInterrupt = uiState.aiTurnState is AiTurnState.Evaluating ||
+        uiState.voiceState.isSpeaking ||
+        uiState.voiceState.isSynthesizingVoice
 
     Surface(
         color = ObsidianSurface.copy(alpha = 0.96f),
@@ -486,12 +591,12 @@ private fun NarcistosTopBar(
                 ) {
                     CompactUserBadgePill(
                         profile = uiState.colosseumProfile,
-                        onClick = { onSelectMainTab(MainNavigationTab.COLOSSEUM) }
+                        onClick = onOpenMarket
                     )
 
-                    if (uiState.voiceState.isSpeaking || uiState.voiceState.isSynthesizingVoice) {
+                    if (canInterrupt) {
                         IconButton(
-                            onClick = onStopSpeaking,
+                            onClick = onInterrupt,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("stop_speaking_button")
@@ -532,12 +637,12 @@ private fun NarcistosTopBar(
                 }
             }
 
-            // Main Navigation Tab Switcher: Mentor Sparring vs The Colosseum
+            // Main Action & Navigation Strip: Cynical Sage, Distinct Battle Button, Market/Orders, Crucible
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -549,11 +654,11 @@ private fun NarcistosTopBar(
                         if (uiState.currentMainTab == MainNavigationTab.MENTOR_CHAT) CrimsonAccent else ObsidianBorder
                     ),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.85f)
                         .testTag("tab_mentor_sparring")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -561,14 +666,82 @@ private fun NarcistosTopBar(
                             imageVector = Icons.Filled.Psychology,
                             contentDescription = null,
                             tint = if (uiState.currentMainTab == MainNavigationTab.MENTOR_CHAT) CrimsonAccent else TextSecondary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = "MENTOR SPARRING",
+                            text = "SAGE",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (uiState.currentMainTab == MainNavigationTab.MENTOR_CHAT) CrimsonAccent else TextSecondary
+                            color = if (uiState.currentMainTab == MainNavigationTab.MENTOR_CHAT) CrimsonAccent else TextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onOpenBattleSetup,
+                    shape = RoundedCornerShape(10.dp),
+                    color = CrimsonAccent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("open_battle_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = "Battle random persona",
+                            tint = ObsidianBg,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "BATTLE",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Black,
+                            color = ObsidianBg,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onOpenMarket,
+                    shape = RoundedCornerShape(10.dp),
+                    color = ObsidianBg,
+                    border = BorderStroke(1.dp, AmberFallacy.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("open_market_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Storefront,
+                            contentDescription = "Open Agora Market and Orders",
+                            tint = AmberFallacy,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "MARKET",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = AmberFallacy,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -582,11 +755,11 @@ private fun NarcistosTopBar(
                         if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) CrimsonAccent else ObsidianBorder
                     ),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.15f)
                         .testTag("tab_the_colosseum")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -594,30 +767,18 @@ private fun NarcistosTopBar(
                             imageVector = Icons.Filled.SportsKabaddi,
                             contentDescription = null,
                             tint = if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) CrimsonAccent else TextSecondary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = "THE COLOSSEUM",
+                            text = "CRUCIBLE",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) CrimsonAccent else TextSecondary
+                            color = if (uiState.currentMainTab == MainNavigationTab.COLOSSEUM) CrimsonAccent else TextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        if (uiState.colosseumProfile.tier.isPaid) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = CrimsonAccent
-                            ) {
-                                Text(
-                                    text = "★",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Black,
-                                    color = ObsidianBg,
-                                    modifier = Modifier.padding(horizontal = 4.dp)
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -685,16 +846,21 @@ private fun NarcistosTopBar(
 }
 
 @Composable
-private fun ChatInputDock(
+fun ChatInputDock(
     inputText: String,
     onInputChange: (String) -> Unit,
     isEvaluating: Boolean,
     isListening: Boolean,
     isSynthesizingVoice: Boolean,
     isSpeaking: Boolean,
+    isLiveConversationActive: Boolean,
+    isUsingMarmalade: Boolean,
+    activeEngineLabel: String,
     partialTranscript: String,
     onSend: () -> Unit,
-    onMicTap: () -> Unit
+    onMicTap: () -> Unit,
+    onToggleLiveConversation: () -> Unit,
+    onInterrupt: () -> Unit
 ) {
     val pulseTransition = rememberInfiniteTransition(label = "voice_mic_pulse")
     val pulseScale by pulseTransition.animateFloat(
@@ -708,6 +874,7 @@ private fun ChatInputDock(
     )
 
     val voiceActive = isSpeaking || isSynthesizingVoice
+    val canInterrupt = isEvaluating || voiceActive
     val micBgColor = when {
         isListening -> CrimsonAccent
         voiceActive -> CrimsonDim
@@ -724,6 +891,16 @@ private fun ChatInputDock(
         else -> CrimsonAccent
     }
 
+    val liveStatusText = when {
+        isListening && partialTranscript.isNotBlank() -> "\"$partialTranscript\""
+        isListening -> "Listening… speak freely"
+        isEvaluating -> "Cynical Sage is thinking…"
+        voiceActive -> "Speaking • $activeEngineLabel"
+        isLiveConversationActive -> "Live hands-free active"
+        isUsingMarmalade -> "Marmalade TTS ready"
+        else -> activeEngineLabel
+    }
+
     Surface(
         color = ObsidianSurface,
         border = BorderStroke(1.dp, ObsidianBorder)
@@ -736,29 +913,89 @@ private fun ChatInputDock(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Live voice partial transcript feedback when listening
-            AnimatedVisibility(visible = isListening) {
-                Row(
+            // Live Conversation Control + Prominent Interrupt HUD Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 840.dp)
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    onClick = onToggleLiveConversation,
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isLiveConversationActive) CrimsonDim else ObsidianBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLiveConversationActive) CrimsonAccent else ObsidianBorder
+                    ),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 840.dp)
-                        .padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("live_conversation_toggle_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.GraphicEq,
-                        contentDescription = null,
-                        tint = CrimsonAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (partialTranscript.isNotBlank()) "\"$partialTranscript\"" else "Listening… speak your premise",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CrimsonAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GraphicEq,
+                            contentDescription = stringResource(R.string.cd_toggle_live),
+                            tint = if (isLiveConversationActive) CrimsonAccent else TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                if (isLiveConversationActive) R.string.live_mode_stop else R.string.live_mode_start
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isLiveConversationActive) CrimsonAccent else TextPrimary
+                        )
+                    }
+                }
+
+                Text(
+                    text = liveStatusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when {
+                        isListening || canInterrupt -> CrimsonAccent
+                        isLiveConversationActive -> SageCalm
+                        else -> CobaltJudo
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("live_status_text")
+                )
+
+                AnimatedVisibility(visible = canInterrupt) {
+                    Button(
+                        onClick = onInterrupt,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CrimsonAccent,
+                            contentColor = ObsidianBg
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("interrupt_conversation_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Stop,
+                            contentDescription = stringResource(R.string.cd_interrupt_reply),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.interrupt_cta),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
@@ -772,7 +1009,7 @@ private fun ChatInputDock(
             ) {
                 // Persistent Voice Input Button
                 Surface(
-                    onClick = onMicTap,
+                    onClick = if (canInterrupt) onInterrupt else onMicTap,
                     shape = CircleShape,
                     color = micBgColor,
                     border = BorderStroke(1.5.dp, micBorderColor),
@@ -895,7 +1132,7 @@ private fun EvaluatingIndicatorCard() {
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = "Evaluating gladiator input…",
+                text = "Cynical Sage is dissecting your premise…",
                 style = MaterialTheme.typography.labelMedium,
                 color = TextSecondary
             )

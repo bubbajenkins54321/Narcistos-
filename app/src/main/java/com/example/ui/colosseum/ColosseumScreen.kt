@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,17 +20,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MilitaryTech
+import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.SportsKabaddi
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Whatshot
@@ -77,13 +79,14 @@ import com.example.data.colosseum.ColosseumRanks
 import com.example.data.colosseum.ColosseumRoom
 import com.example.data.colosseum.ColosseumRooms
 import com.example.data.colosseum.DefaultAxiomChallenges
-import com.example.data.colosseum.SubscriptionTier
+import com.example.ui.theme.AmberFallacy
 import com.example.ui.theme.CrimsonAccent
 import com.example.ui.theme.CrimsonDim
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.SageCalm
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -99,9 +102,10 @@ fun ColosseumScreen(
     profile: ColosseumProfile,
     billingState: BillingUiState = BillingUiState(),
     onStartDuel: (ColosseumRoom, String?) -> Unit,
-    onSubscribeMentalGladiators: () -> Unit = {},
+    onUnlockCruciblePlay: () -> Unit = {},
     onRestorePurchases: () -> Unit = {},
-    onManageSubscription: () -> Unit = {},
+    onOpenRandomBattle: () -> Unit = {},
+    onOpenMarket: () -> Unit = {},
     onSubmitAxiom: (String) -> Boolean,
     onUpdateUsername: (String) -> Unit,
     onBackToChat: () -> Unit,
@@ -114,10 +118,8 @@ fun ColosseumScreen(
     }
 
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) }
-    var showTierDialog by rememberSaveable { mutableStateOf(false) }
     var showSubmitAxiomDialog by rememberSaveable { mutableStateOf(false) }
     var showEditUsernameDialog by rememberSaveable { mutableStateOf(false) }
-    var showUpgradePromptRoomId by rememberSaveable { mutableStateOf<String?>(null) }
 
     Box(
         modifier = modifier
@@ -134,8 +136,9 @@ fun ColosseumScreen(
                 .statusBarsPadding()
         ) {
             ColosseumTopAppBar(
+                profile = profile,
                 onBack = onBackToChat,
-                onManageTier = { showTierDialog = true }
+                onOpenMarket = onOpenMarket
             )
 
             AnimatedVisibility(visible = noticeText != null) {
@@ -160,7 +163,7 @@ fun ColosseumScreen(
                             )
                             IconButton(
                                 onClick = onDismissNotice,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
@@ -174,133 +177,122 @@ fun ColosseumScreen(
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .weight(1f),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                item(key = "gladiator_honor_card") {
-                    GladiatorHonorCard(
-                        profile = profile,
-                        onOpenTierDialog = { showTierDialog = true },
-                        onEditUsername = { showEditUsernameDialog = true }
-                    )
-                }
+            if (!profile.hasCrucibleAccess) {
+                CruciblePlayAccessGate(
+                    profile = profile,
+                    billingState = billingState,
+                    onUnlockCruciblePlay = onUnlockCruciblePlay,
+                    onRestorePurchases = onRestorePurchases,
+                    onOpenRandomBattle = onOpenRandomBattle,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .weight(1f),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    item(key = "gladiator_honor_card") {
+                        GladiatorHonorCard(
+                            profile = profile,
+                            onEditUsername = { showEditUsernameDialog = true },
+                            onOpenMarket = onOpenMarket
+                        )
+                    }
 
-                item(key = "lobby_subtabs") {
-                    ScrollableTabRow(
-                        selectedTabIndex = selectedSubTab,
-                        containerColor = ObsidianSurface,
-                        contentColor = CrimsonAccent,
-                        edgePadding = 16.dp,
-                        divider = { HorizontalDivider(color = ObsidianBorder) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 840.dp)
-                    ) {
-                        ColosseumLobbySubTab.entries.forEachIndexed { index, tab ->
-                            Tab(
-                                selected = selectedSubTab == index,
-                                onClick = { selectedSubTab = index },
-                                text = {
-                                    Text(
-                                        text = tab.title,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selectedSubTab == index) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (selectedSubTab == index) CrimsonAccent else TextSecondary
-                                    )
-                                },
-                                modifier = Modifier.testTag("colosseum_subtab_${tab.name.lowercase()}")
-                            )
+                    item(key = "lobby_subtabs") {
+                        ScrollableTabRow(
+                            selectedTabIndex = selectedSubTab,
+                            containerColor = ObsidianSurface,
+                            contentColor = CrimsonAccent,
+                            edgePadding = 16.dp,
+                            divider = { HorizontalDivider(color = ObsidianBorder) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 840.dp)
+                        ) {
+                            ColosseumLobbySubTab.entries.forEachIndexed { index, tab ->
+                                Tab(
+                                    selected = selectedSubTab == index,
+                                    onClick = { selectedSubTab = index },
+                                    text = {
+                                        Text(
+                                            text = tab.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selectedSubTab == index) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selectedSubTab == index) CrimsonAccent else TextSecondary
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("colosseum_subtab_${tab.name.lowercase()}")
+                                )
+                            }
                         }
                     }
-                }
 
-                when (ColosseumLobbySubTab.entries[selectedSubTab]) {
-                    ColosseumLobbySubTab.CHAMBERS -> {
-                        item(key = "chambers_heading") {
-                            SectionHeader(
-                                title = "DUELING CHAMBERS",
-                                subtitle = "Challenge master dialecticians in 1-on-1 sparring matches"
-                            )
+                    when (ColosseumLobbySubTab.entries[selectedSubTab]) {
+                        ColosseumLobbySubTab.CHAMBERS -> {
+                            item(key = "chambers_heading") {
+                                SectionHeader(
+                                    title = "THE CRUCIBLE CHAMBERS",
+                                    subtitle = "All 6 dialectic chambers unlocked via Google Play"
+                                )
+                            }
+                            items(ColosseumRooms.all, key = { it.id }) { room ->
+                                RoomCard(
+                                    room = room,
+                                    onEnterRoom = { onStartDuel(room, null) }
+                                )
+                            }
                         }
-                        items(ColosseumRooms.all, key = { it.id }) { room ->
-                            RoomCard(
-                                room = room,
-                                userTier = profile.tier,
-                                onEnterRoom = {
-                                    if (room.requiresPaidTier && !profile.tier.isPaid) {
-                                        showUpgradePromptRoomId = room.id
-                                    } else {
-                                        onStartDuel(room, null)
+
+                        ColosseumLobbySubTab.AXIOM_BOARD -> {
+                            item(key = "axiom_board_header") {
+                                AxiomBoardHeader(
+                                    onOpenSubmitDialog = { showSubmitAxiomDialog = true }
+                                )
+                            }
+
+                            val combinedAxioms = profile.customAxioms + DefaultAxiomChallenges.initial
+                            items(combinedAxioms, key = { it.id }) { axiom ->
+                                AxiomChallengeCard(
+                                    axiom = axiom,
+                                    onChallenge = {
+                                        val targetRoom = ColosseumRooms.all.first()
+                                        onStartDuel(targetRoom, axiom.axiom)
                                     }
-                                }
-                            )
-                        }
-                    }
-
-                    ColosseumLobbySubTab.AXIOM_BOARD -> {
-                        item(key = "axiom_board_header") {
-                            AxiomBoardHeader(
-                                isPaidTier = profile.tier.isPaid,
-                                onOpenSubmitDialog = { showSubmitAxiomDialog = true }
-                            )
+                                )
+                            }
                         }
 
-                        val combinedAxioms = profile.customAxioms + DefaultAxiomChallenges.initial
-                        items(combinedAxioms, key = { it.id }) { axiom ->
-                            AxiomChallengeCard(
-                                axiom = axiom,
-                                onChallenge = {
-                                    val targetRoom = ColosseumRooms.all.first()
-                                    onStartDuel(targetRoom, axiom.axiom)
-                                }
-                            )
-                        }
-                    }
-
-                    ColosseumLobbySubTab.INVICTUS_RANKS -> {
-                        item(key = "ranks_ladder_header") {
-                            SectionHeader(
-                                title = "THE 20 RANKS OF REASON",
-                                subtitle = "Ascend from Auxiliary Recruit (Lv.1) to Invictus (Lv.20) through victorious dialectic"
-                            )
-                        }
-                        items((1..20).toList(), key = { it }) { level ->
-                            RankLadderItem(
-                                level = level,
-                                currentLevel = profile.level
-                            )
+                        ColosseumLobbySubTab.INVICTUS_RANKS -> {
+                            item(key = "ranks_ladder_header") {
+                                SectionHeader(
+                                    title = "THE 20 RANKS OF REASON",
+                                    subtitle = "Ascend from Auxiliary Recruit (Lv.1) to Invictus (Lv.20) through victorious dialectic"
+                                )
+                            }
+                            items((1..20).toList(), key = { it }) { level ->
+                                RankLadderItem(
+                                    level = level,
+                                    currentLevel = profile.level
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        if (showTierDialog) {
-            SubscriptionTierDialog(
-                currentTier = profile.tier,
-                billingState = billingState,
-                onSubscribe = onSubscribeMentalGladiators,
-                onRestorePurchases = onRestorePurchases,
-                onManageSubscription = onManageSubscription,
-                onDismiss = { showTierDialog = false }
-            )
-        }
-
         if (showSubmitAxiomDialog) {
             SubmitAxiomDialog(
-                isPaidTier = profile.tier.isPaid,
                 onSubmit = {
                     val success = onSubmitAxiom(it)
                     if (success) showSubmitAxiomDialog = false
-                },
-                onUpgradeTier = {
-                    showSubmitAxiomDialog = false
-                    showTierDialog = true
                 },
                 onDismiss = { showSubmitAxiomDialog = false }
             )
@@ -316,23 +308,177 @@ fun ColosseumScreen(
                 onDismiss = { showEditUsernameDialog = false }
             )
         }
+    }
+}
 
-        if (showUpgradePromptRoomId != null) {
-            UpgradeVipRoomDialog(
-                onUpgrade = {
-                    showUpgradePromptRoomId = null
-                    showTierDialog = true
-                },
-                onDismiss = { showUpgradePromptRoomId = null }
-            )
+@Composable
+private fun CruciblePlayAccessGate(
+    profile: ColosseumProfile,
+    billingState: BillingUiState,
+    onUnlockCruciblePlay: () -> Unit,
+    onRestorePurchases: () -> Unit,
+    onOpenRandomBattle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Surface(
+            color = ObsidianSurface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.5.dp, CrimsonAccent.copy(alpha = 0.75f)),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .testTag("crucible_paywall_gate")
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = CrimsonDim,
+                        border = BorderStroke(1.dp, CrimsonAccent),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = CrimsonAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "THE CRUCIBLE • GOOGLE PLAY UNLOCK",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "${billingState.displayPrice} • One-Time Unlock via Google Play (No Subscriptions)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberFallacy
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Cynical Sage sparring, Live Voice, Random Persona Battles, Credits, the Black Market, and Philosophical Orders are 100% Free to Play. Unlock The Crucible once through Google Play to enter all 6 themed Championship Chambers, publish custom Axioms, and climb the Invictus ladder.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+
+                Surface(
+                    color = ObsidianBg,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "INCLUDED IN THE CRUCIBLE:",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = CrimsonAccent
+                        )
+                        Text(
+                            text = "• All 6 Curated Dialectic Chambers & The High Council Sanctum\n• Publish custom Axioms onto the Crucible Board\n• Full Level 1–20 Invictus Rank & Crest Ladder\n• Zero recurring subscriptions — pay once via Google Play",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary
+                        )
+                    }
+                }
+
+                billingState.statusMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CrimsonAccent
+                    )
+                }
+
+                Button(
+                    onClick = onUnlockCruciblePlay,
+                    enabled = !billingState.isPurchasePending,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CrimsonAccent,
+                        contentColor = ObsidianBg
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("unlock_crucible_play_button")
+                ) {
+                    Text(
+                        text = if (billingState.isPurchasePending) {
+                            "Purchase Pending…"
+                        } else {
+                            "UNLOCK THE CRUCIBLE • ${billingState.displayPrice}"
+                        },
+                        fontWeight = FontWeight.Black
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onRestorePurchases,
+                        border = BorderStroke(1.dp, ObsidianBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("restore_crucible_button")
+                    ) {
+                        Text("Restore Purchase", color = TextPrimary, style = MaterialTheme.typography.labelSmall)
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenRandomBattle,
+                        border = BorderStroke(1.dp, AmberFallacy.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("gate_free_battle_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = AmberFallacy,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Free Battle (${profile.credits} CR)", color = AmberFallacy, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun ColosseumTopAppBar(
+    profile: ColosseumProfile,
     onBack: () -> Unit,
-    onManageTier: () -> Unit
+    onOpenMarket: () -> Unit
 ) {
     Surface(
         color = ObsidianSurface,
@@ -361,13 +507,13 @@ private fun ColosseumTopAppBar(
                 Spacer(modifier = Modifier.width(6.dp))
                 Column {
                     Text(
-                        text = "THE COLOSSEUM",
+                        text = "THE CRUCIBLE",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Black,
                         color = TextPrimary
                     )
                     Text(
-                        text = "Online Dialectic Arena",
+                        text = "Cynical Sage Dialectic Chambers",
                         style = MaterialTheme.typography.labelSmall,
                         color = CrimsonAccent
                     )
@@ -375,11 +521,11 @@ private fun ColosseumTopAppBar(
             }
 
             Surface(
-                onClick = onManageTier,
+                onClick = onOpenMarket,
                 shape = RoundedCornerShape(20.dp),
-                color = CrimsonDim,
-                border = BorderStroke(1.dp, CrimsonAccent),
-                modifier = Modifier.testTag("colosseum_manage_tier_button")
+                color = AmberFallacy.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, AmberFallacy),
+                modifier = Modifier.testTag("colosseum_market_button")
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -387,16 +533,16 @@ private fun ColosseumTopAppBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.MilitaryTech,
+                        imageVector = Icons.Filled.MonetizationOn,
                         contentDescription = null,
-                        tint = CrimsonAccent,
+                        tint = AmberFallacy,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "TIERS",
+                        text = "${profile.credits} CR",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = CrimsonAccent
+                        color = AmberFallacy
                     )
                 }
             }
@@ -407,8 +553,8 @@ private fun ColosseumTopAppBar(
 @Composable
 private fun GladiatorHonorCard(
     profile: ColosseumProfile,
-    onOpenTierDialog: () -> Unit,
-    onEditUsername: () -> Unit
+    onEditUsername: () -> Unit,
+    onOpenMarket: () -> Unit
 ) {
     val evolution = profile.badgeEvolutionTier
 
@@ -436,10 +582,9 @@ private fun GladiatorHonorCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    // Evolving visual crest reflecting Level 1..20 + Paid star crown
                     UserProgressionCrest(
                         level = profile.level,
-                        isPaidTier = profile.tier.isPaid,
+                        hasCrucibleAccess = profile.hasCrucibleAccess,
                         size = 62.dp
                     )
 
@@ -460,7 +605,7 @@ private fun GladiatorHonorCard(
                             )
                             IconButton(
                                 onClick = onEditUsername,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Edit,
@@ -471,78 +616,61 @@ private fun GladiatorHonorCard(
                             }
                         }
 
-                        // Badge of Honor + Rank Badge Row
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(top = 4.dp)
                         ) {
-                            if (profile.tier.isPaid) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = CrimsonAccent
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = CrimsonAccent
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Star,
-                                            contentDescription = null,
-                                            tint = ObsidianBg,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = "MENTAL GLADIATOR",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Black,
-                                            color = ObsidianBg
-                                        )
-                                    }
-                                }
-                            } else {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = ObsidianElevated,
-                                    border = BorderStroke(1.dp, ObsidianBorder)
-                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Star,
+                                        contentDescription = null,
+                                        tint = ObsidianBg,
+                                        modifier = Modifier.size(11.dp)
+                                    )
                                     Text(
-                                        text = "FAILED AUXILIARY",
+                                        text = profile.badgeOfHonorText,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = TextMuted,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        fontWeight = FontWeight.Black,
+                                        color = ObsidianBg
                                     )
                                 }
                             }
 
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = evolution.glowColor,
-                                border = BorderStroke(1.dp, evolution.primaryColor.copy(alpha = 0.7f))
-                            ) {
-                                Text(
-                                    text = evolution.tierName.uppercase(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = evolution.primaryColor,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
+                            profile.currentOrder?.let { order ->
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = ObsidianElevated,
+                                    border = BorderStroke(1.dp, AmberFallacy.copy(alpha = 0.7f))
+                                ) {
+                                    Text(
+                                        text = order.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AmberFallacy,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
                 OutlinedButton(
-                    onClick = onOpenTierDialog,
+                    onClick = onOpenMarket,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, if (profile.tier.isPaid) CrimsonAccent else ObsidianBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = if (profile.tier.isPaid) CrimsonAccent else TextSecondary
-                    )
+                    border = BorderStroke(1.dp, AmberFallacy),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberFallacy)
                 ) {
                     Text(
-                        text = if (profile.tier.isPaid) "Paid Tier" else "Free Tier",
+                        text = "${profile.credits} CR",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -551,7 +679,6 @@ private fun GladiatorHonorCard(
 
             HorizontalDivider(color = ObsidianBorder)
 
-            // Rank & Level 1..20 Progress
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -617,8 +744,6 @@ private fun GladiatorHonorCard(
                 }
 
                 HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.6f))
-
-                // 5-stage visual badge progression track across Lv.1 -> Lv.20 Invictus
                 LevelMilestoneTrack(currentLevel = profile.level)
             }
         }
@@ -650,20 +775,12 @@ private fun SectionHeader(title: String, subtitle: String) {
 @Composable
 private fun RoomCard(
     room: ColosseumRoom,
-    userTier: SubscriptionTier,
     onEnterRoom: () -> Unit
 ) {
-    val isLocked = room.requiresPaidTier && !userTier.isPaid
-
     Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (isLocked) ObsidianSurface.copy(alpha = 0.6f) else ObsidianSurface
-        ),
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(
-            1.dp,
-            if (room.requiresPaidTier) CrimsonAccent.copy(alpha = 0.8f) else ObsidianBorder
-        ),
+        border = BorderStroke(1.dp, ObsidianBorder),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 840.dp)
@@ -679,31 +796,12 @@ private fun RoomCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = room.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-                    if (room.requiresPaidTier) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = CrimsonAccent
-                        ) {
-                            Text(
-                                text = "VIP ONLY",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Black,
-                                color = ObsidianBg,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = room.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -716,7 +814,7 @@ private fun RoomCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "${room.activeFighters} sparring",
+                        text = "${room.activeFighters} bouts logged",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -765,32 +863,22 @@ private fun RoomCard(
                 Button(
                     onClick = onEnterRoom,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isLocked) ObsidianElevated else CrimsonAccent,
-                        contentColor = if (isLocked) TextMuted else ObsidianBg
+                        containerColor = CrimsonAccent,
+                        contentColor = ObsidianBg
                     ),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.testTag("enter_match_button_${room.id}")
                 ) {
-                    if (isLocked) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Unlock with Mental Gladiators")
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.SportsKabaddi,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Enter 1-on-1 Match",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.SportsKabaddi,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Enter 1-on-1 Match",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -799,7 +887,6 @@ private fun RoomCard(
 
 @Composable
 private fun AxiomBoardHeader(
-    isPaidTier: Boolean,
     onOpenSubmitDialog: () -> Unit
 ) {
     Column(
@@ -822,7 +909,7 @@ private fun AxiomBoardHeader(
                     color = CrimsonAccent
                 )
                 Text(
-                    text = "Challenge axioms posted by other gladiators or submit your own.",
+                    text = "Challenge classic philosophical axioms or publish your own.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -847,32 +934,6 @@ private fun AxiomBoardHeader(
                     text = "+ SUBMIT AXIOM",
                     fontWeight = FontWeight.Bold
                 )
-            }
-        }
-
-        if (!isPaidTier) {
-            Surface(
-                color = ObsidianSurface,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, CrimsonAccent.copy(alpha = 0.5f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Lock,
-                        contentDescription = null,
-                        tint = CrimsonAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Submitting axioms is reserved for the Mental Gladiators tier. Failed Auxiliary can challenge axioms but cannot post.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
-                }
             }
         }
     }
@@ -911,10 +972,7 @@ private fun AxiomChallengeCard(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
-                    InlineUserRankBadge(
-                        level = axiom.authorLevel,
-                        isPaidTier = axiom.authorTier.isPaid
-                    )
+                    InlineUserRankBadge(level = axiom.authorLevel)
                 }
 
                 Text(
@@ -1045,7 +1103,7 @@ private fun RankLadderItem(
                     )
                     Text(
                         text = if (isInvictus) {
-                            "Supreme Rank of The Colosseum • ${evolution.tierName}"
+                            "Supreme Rank of The Crucible • ${evolution.tierName}"
                         } else {
                             evolution.tierName
                         },
@@ -1081,164 +1139,8 @@ private fun RankLadderItem(
 }
 
 @Composable
-private fun SubscriptionTierDialog(
-    currentTier: SubscriptionTier,
-    billingState: BillingUiState,
-    onSubscribe: () -> Unit,
-    onRestorePurchases: () -> Unit,
-    onManageSubscription: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val isPaid = currentTier == SubscriptionTier.MENTAL_GLADIATORS
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ObsidianSurface,
-        title = {
-            Text(
-                text = "Colosseum Subscription Tiers",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isPaid) CrimsonDim else ObsidianBg,
-                    border = BorderStroke(
-                        1.5.dp,
-                        if (isPaid) CrimsonAccent else ObsidianBorder
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = null,
-                                tint = CrimsonAccent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Mental Gladiators",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CrimsonAccent
-                                )
-                                Text(
-                                    text = billingState.formattedPrice?.let { "$it / month • Google Play" }
-                                        ?: "Monthly Subscription • Google Play",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted
-                                )
-                            }
-                        }
-                        Text(
-                            text = "• Badge of Honor (★ MENTAL GLADIATOR) on username\n• Exclusive access to High Council VIP Sanctum\n• Submit custom axioms for anyone in the arena to challenge\n• 2x XP boost toward Level 20 Invictus rank",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-
-                        if (isPaid) {
-                            OutlinedButton(
-                                onClick = onManageSubscription,
-                                border = BorderStroke(1.dp, CrimsonAccent),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("dialog_manage_subscription_button")
-                            ) {
-                                Text("Manage on Google Play", color = CrimsonAccent, fontWeight = FontWeight.Bold)
-                            }
-                        } else {
-                            Button(
-                                onClick = onSubscribe,
-                                enabled = !billingState.isPurchasePending,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CrimsonAccent,
-                                    contentColor = ObsidianBg
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("dialog_subscribe_button")
-                            ) {
-                                Text(
-                                    text = if (billingState.isPurchasePending) {
-                                        "Purchase Pending…"
-                                    } else {
-                                        "Subscribe via Google Play"
-                                    },
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (!isPaid) CrimsonDim.copy(alpha = 0.45f) else ObsidianBg,
-                    border = BorderStroke(
-                        1.dp,
-                        if (!isPaid) CrimsonAccent.copy(alpha = 0.65f) else ObsidianBorder
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Failed Auxiliary (Free Tier)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "• Standard public rooms (1-5) only\n• Cannot submit custom axioms to the global board\n• Standard 1x XP progression rate\n• Badge displays [AUXILIARY]",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                }
-
-                billingState.statusMessage?.let { status ->
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CrimsonAccent
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = CrimsonAccent)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onRestorePurchases,
-                modifier = Modifier.testTag("dialog_restore_purchases_button")
-            ) {
-                Text("Restore Purchases", color = TextSecondary)
-            }
-        }
-    )
-}
-
-@Composable
 private fun SubmitAxiomDialog(
-    isPaidTier: Boolean,
     onSubmit: (String) -> Unit,
-    onUpgradeTier: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var axiomInput by rememberSaveable { mutableStateOf("") }
@@ -1248,80 +1150,58 @@ private fun SubmitAxiomDialog(
         containerColor = ObsidianSurface,
         title = {
             Text(
-                text = if (isPaidTier) "Submit Colosseum Axiom" else "Gladiator Privilege Required",
+                text = "Submit Crucible Axiom",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary
             )
         },
         text = {
-            if (isPaidTier) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Enter a bold philosophical premise or axiom. It will be published to the open board for any gladiator to challenge.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Enter a bold philosophical premise or axiom to post on your Crucible Axiom Board.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
 
-                    OutlinedTextField(
-                        value = axiomInput,
-                        onValueChange = { axiomInput = it },
-                        placeholder = {
-                            Text(
-                                "e.g., Determinism obliterates moral blame...",
-                                color = TextMuted,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CrimsonAccent,
-                            unfocusedBorderColor = ObsidianBorder,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(110.dp)
-                            .testTag("dialog_axiom_input")
-                    )
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Failed Auxiliary members cannot submit axioms to the Colosseum board. Upgrade to Mental Gladiators to publish axioms for the entire arena to attack.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                }
+                OutlinedTextField(
+                    value = axiomInput,
+                    onValueChange = { axiomInput = it },
+                    placeholder = {
+                        Text(
+                            "e.g., Determinism obliterates moral blame...",
+                            color = TextMuted,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CrimsonAccent,
+                        unfocusedBorderColor = ObsidianBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .testTag("dialog_axiom_input")
+                )
             }
         },
         confirmButton = {
-            if (isPaidTier) {
-                Button(
-                    onClick = {
-                        if (axiomInput.isNotBlank()) {
-                            onSubmit(axiomInput)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CrimsonAccent,
-                        contentColor = ObsidianBg
-                    ),
-                    modifier = Modifier.testTag("confirm_submit_axiom_button")
-                ) {
-                    Text("Publish Axiom", fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Button(
-                    onClick = onUpgradeTier,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CrimsonAccent,
-                        contentColor = ObsidianBg
-                    )
-                ) {
-                    Text("Upgrade to Mental Gladiators", fontWeight = FontWeight.Bold)
-                }
+            Button(
+                onClick = {
+                    if (axiomInput.isNotBlank()) {
+                        onSubmit(axiomInput)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CrimsonAccent,
+                    contentColor = ObsidianBg
+                ),
+                modifier = Modifier.testTag("confirm_submit_axiom_button")
+            ) {
+                Text("Publish Axiom", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -1345,7 +1225,7 @@ private fun EditUsernameDialog(
         containerColor = ObsidianSurface,
         title = {
             Text(
-                text = "Edit Gladiator Name",
+                text = "Edit Challenger Name",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary
@@ -1355,7 +1235,7 @@ private fun EditUsernameDialog(
             OutlinedTextField(
                 value = newName,
                 onValueChange = { newName = it },
-                label = { Text("Gladiator Name", color = TextSecondary) },
+                label = { Text("Challenger Name", color = TextSecondary) },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = CrimsonAccent,
                     unfocusedBorderColor = ObsidianBorder,
@@ -1377,58 +1257,6 @@ private fun EditUsernameDialog(
                 )
             ) {
                 Text("Save", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
-            }
-        }
-    )
-}
-
-@Composable
-private fun UpgradeVipRoomDialog(
-    onUpgrade: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ObsidianSurface,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = null,
-                    tint = CrimsonAccent
-                )
-                Text(
-                    text = "High Council VIP Sanctum",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
-                )
-            }
-        },
-        text = {
-            Text(
-                text = "The High Council is reserved for Mental Gladiators. Upgrade your tier to unlock the sanctum, earn 2x XP toward Invictus, and display your Badge of Honor.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onUpgrade,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CrimsonAccent,
-                    contentColor = ObsidianBg
-                )
-            ) {
-                Text("View Tiers", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

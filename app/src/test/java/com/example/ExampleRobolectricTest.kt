@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ai.ArenaBehavioralHealth
@@ -51,22 +52,29 @@ class ExampleRobolectricTest {
         context = ApplicationProvider.getApplicationContext()
         database = Room.inMemoryDatabaseBuilder(context, NarcistosDatabase::class.java)
             .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
             .build()
+        val prefsStore = UserPreferencesDataStore(context)
+        kotlinx.coroutines.runBlocking { prefsStore.clearAll() }
         repository = SparringRepository(
             dao = database.sparringDao(),
-            preferencesDataStore = UserPreferencesDataStore(context)
+            preferencesDataStore = prefsStore
         )
     }
 
     @After
     fun tearDown() {
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        Thread.sleep(50)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
         database.close()
     }
 
     @Test
-    fun `app name matches Narcistos`() {
+    fun `app name matches Cynical Sage`() {
         val appName = context.getString(R.string.app_name)
-        assertEquals("Narcistos", appName)
+        assertEquals("Cynical Sage", appName)
     }
 
     @Test
@@ -74,7 +82,7 @@ class ExampleRobolectricTest {
         repository.ensureInitialized()
         val initialMessages = repository.messages.first()
         assertEquals(1, initialMessages.size)
-        assertTrue(initialMessages.first().content.contains("philosophical gladiator"))
+        assertTrue(initialMessages.first().content.contains("Cynical Sage"))
 
         repository.updateBoundaryState(
             arenaLevel = 10,
@@ -171,13 +179,16 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `voice presets configure distinct natural studio neural voices across genders and accents`() {
+    fun `voice presets configure distinct Marmalade neural models across genders and accents`() {
         val presets = com.example.data.ai.VoicePresets.all
         assertTrue(presets.any { it.gender == com.example.data.ai.VoiceGender.MALE })
         assertTrue(presets.any { it.gender == com.example.data.ai.VoiceGender.FEMALE })
         assertTrue(presets.map { it.accentCode }.distinct().size >= 5)
-        assertEquals(presets.size, presets.map { it.geminiVoiceName }.distinct().size)
-        assertTrue(presets.all { it.geminiVoiceName.isNotBlank() && it.styleDirection.isNotBlank() })
+        assertEquals(presets.size, presets.map { it.marmaladeVoiceHint }.distinct().size)
+        assertTrue(presets.any { it.marmaladeModel == com.example.data.ai.MarmaladeModelFamily.KITTEN_NANO })
+        assertTrue(presets.any { it.marmaladeModel == com.example.data.ai.MarmaladeModelFamily.KOKORO_TTS })
+        assertTrue(presets.any { it.marmaladeModel == com.example.data.ai.MarmaladeModelFamily.POCKET_TTS })
+        assertTrue(presets.all { it.marmaladeVoiceHint.isNotBlank() && it.styleDirection.isNotBlank() })
     }
 
     @Test
@@ -190,25 +201,20 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `colosseum subscription tiers differentiate Failed Auxiliary and Mental Gladiators`() = runTest {
-        val freeTier = com.example.data.colosseum.SubscriptionTier.FAILED_AUXILIARY
-        val paidTier = com.example.data.colosseum.SubscriptionTier.MENTAL_GLADIATORS
-
-        assertFalse(freeTier.isPaid)
-        assertTrue(paidTier.isPaid)
-        assertEquals("Failed Auxiliary", freeTier.title)
-        assertEquals("Mental Gladiators", paidTier.title)
-        assertTrue(paidTier.badgeLabel.contains("MENTAL GLADIATOR"))
-
-        // Persistence test
-        repository.setColosseumTier(paidTier)
+    fun `crucible access toggles free-to-play vs unlocked without subscriptions`() = runTest {
         var profile = repository.colosseumProfile.first()
-        assertEquals(paidTier, profile.tier)
-        assertTrue(profile.badgeOfHonorText.contains("MENTAL GLADIATOR"))
+        assertFalse(profile.hasCrucibleAccess)
+        assertEquals(50, profile.credits)
+        assertEquals("FREE CHALLENGER", profile.badgeOfHonorText)
 
-        repository.setColosseumTier(freeTier)
+        repository.setCrucibleAccess(true)
         profile = repository.colosseumProfile.first()
-        assertEquals(freeTier, profile.tier)
+        assertTrue(profile.hasCrucibleAccess)
+        assertEquals("CRUCIBLE SEEKER", profile.badgeOfHonorText)
+
+        repository.setCrucibleAccess(false)
+        profile = repository.colosseumProfile.first()
+        assertFalse(profile.hasCrucibleAccess)
     }
 
     @Test
@@ -218,7 +224,6 @@ class ExampleRobolectricTest {
         assertEquals("Übermensch", com.example.data.colosseum.ColosseumRanks.rankTitleForLevel(19))
         assertEquals("Invictus", com.example.data.colosseum.ColosseumRanks.rankTitleForLevel(20))
 
-        // Verify badge evolution across Level 1..20
         assertEquals(
             com.example.data.colosseum.BadgeEvolutionTier.AUXILIARY_BRONZE,
             com.example.data.colosseum.BadgeEvolutionTier.forLevel(1)
@@ -243,7 +248,6 @@ class ExampleRobolectricTest {
         val invictusProfile = com.example.data.colosseum.ColosseumProfile(level = 20)
         assertTrue(invictusProfile.isInvictus)
         assertEquals("Invictus", invictusProfile.rankTitle)
-        assertEquals(1f, invictusProfile.overallRankProgress, 0.001f)
 
         val recruitProfile = com.example.data.colosseum.ColosseumProfile(level = 1)
         assertFalse(recruitProfile.isInvictus)
@@ -251,35 +255,28 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `colosseum rooms include open chambers and paid VIP High Council`() {
+    fun `colosseum rooms belong to paid Crucible Chambers including High Council`() {
         val rooms = com.example.data.colosseum.ColosseumRooms.all
         assertEquals(6, rooms.size)
-
-        val publicRooms = rooms.filter { !it.requiresPaidTier }
-        val vipRooms = rooms.filter { it.requiresPaidTier }
-
-        assertEquals(5, publicRooms.size)
-        assertEquals(1, vipRooms.size)
-        assertEquals("high_council_vip", vipRooms.first().id)
-        assertTrue(vipRooms.first().title.contains("High Council"))
+        assertTrue(rooms.all { it.requiresCrucibleUnlock })
+        assertTrue(rooms.any { it.id == "high_council_vip" && it.title.contains("High Council") })
     }
 
     @Test
-    fun `colosseum duel victory and sparring XP advance gladiator level toward Invictus`() = runTest {
+    fun `duel victory awards Credits and XP advancing level toward Invictus`() = runTest {
         val initialProfile = repository.colosseumProfile.first()
         assertEquals(1, initialProfile.level)
+        assertEquals(50, initialProfile.credits)
 
-        // Record a duel win with 200 XP
-        repository.recordDuelOutcome(userWon = true, earnedXp = 200)
+        repository.recordDuelOutcome(userWon = true, earnedXp = 200, earnedCredits = 100)
         var updatedProfile = repository.colosseumProfile.first()
 
         assertEquals(1, updatedProfile.wins)
         assertEquals(0, updatedProfile.losses)
-        // 40 initial XP + 200 = 240 XP >= 150 required for Level 1, so level increases to 2
+        assertEquals(150, updatedProfile.credits)
         assertTrue(updatedProfile.level >= 2)
         assertEquals(com.example.data.colosseum.ColosseumRanks.rankTitleForLevel(updatedProfile.level), updatedProfile.rankTitle)
 
-        // Award massive XP to verify Level 20 Invictus cap
         repository.awardSparringXp(50_000)
         updatedProfile = repository.colosseumProfile.first()
         assertEquals(20, updatedProfile.level)
@@ -288,30 +285,28 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `submitting axiom challenge requires paid tier and adds to board`() = runTest {
-        // Free tier (Failed Auxiliary) is rejected from submitting axioms
-        repository.setColosseumTier(com.example.data.colosseum.SubscriptionTier.FAILED_AUXILIARY)
-        val freeAxiomAdded = repository.addCustomAxiomChallenge(
+    fun `submitting axiom challenge requires Crucible access and adds to board`() = runTest {
+        repository.setCrucibleAccess(false)
+        val lockedAdded = repository.addCustomAxiomChallenge(
             axiom = "Consciousness is an epiphenomenon.",
-            authorName = "Gladiator_One",
+            authorName = "Challenger_One",
             authorLevel = 1
         )
-        assertFalse(freeAxiomAdded)
+        assertFalse(lockedAdded)
         assertEquals(0, repository.colosseumProfile.first().customAxioms.size)
 
-        // Paid tier (Mental Gladiators) can submit axioms for anyone to challenge
-        repository.setColosseumTier(com.example.data.colosseum.SubscriptionTier.MENTAL_GLADIATORS)
-        val paidAxiomAdded = repository.addCustomAxiomChallenge(
+        repository.setCrucibleAccess(true)
+        val unlockedAdded = repository.addCustomAxiomChallenge(
             axiom = "Determinism obliterates moral guilt.",
-            authorName = "Marcus_Gladiator",
+            authorName = "Marcus_Challenger",
             authorLevel = 5
         )
-        assertTrue(paidAxiomAdded)
+        assertTrue(unlockedAdded)
 
         val profile = repository.colosseumProfile.first()
         assertEquals(1, profile.customAxioms.size)
         assertEquals("Determinism obliterates moral guilt.", profile.customAxioms.first().axiom)
-        assertEquals(com.example.data.colosseum.SubscriptionTier.MENTAL_GLADIATORS, profile.customAxioms.first().authorTier)
+        assertTrue(profile.customAxioms.first().authorHasCrucible)
     }
 
     @Test
@@ -438,10 +433,10 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `billing entitlement grants Mental Gladiators only on PURCHASED product and respects PENDING`() {
-        val productId = com.example.billing.ColosseumBillingManager.PRODUCT_MENTAL_GLADIATORS_MONTHLY
+    fun `billing entitlement grants Crucible access only on PURCHASED INAPP product and respects PENDING`() {
+        val productId = com.example.billing.ColosseumBillingManager.PRODUCT_CRUCIBLE_UNLOCK
 
-        // Empty list -> free tier
+        // Empty list -> free-to-play only
         val emptyEval = com.example.billing.evaluatePurchaseEntitlement(emptyList())
         assertFalse(emptyEval.hasActiveEntitlement)
         assertFalse(emptyEval.isPending)
@@ -558,12 +553,430 @@ class ExampleRobolectricTest {
         }
 
         composeTestRule.onNodeWithTag("rules_of_arena_modal").assertIsDisplayed()
-        composeTestRule.onNodeWithText("RULES OF THE ARENA").assertIsDisplayed()
+        composeTestRule.onNodeWithText("RULES OF THE SAGE").assertIsDisplayed()
         composeTestRule.onNodeWithText("FAFO BOUNDARY GUIDELINES (1–10)").assertIsDisplayed()
         composeTestRule.onNodeWithText("PHILOSOPHICAL CONSTRAINTS").assertIsDisplayed()
         composeTestRule.onNodeWithText("Defensive Friction • 5/10").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("acknowledge_arena_rules_button").performClick()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun `birth year validation rejects absurd or underage inputs and accepts valid 18 plus years`() = runTest {
+        val voiceEngine = com.example.voice.NarcistosVoiceEngine(context)
+        val viewModel = com.example.ui.SparringViewModel(
+            repository = repository,
+            aiClient = NarcistosAiClient(),
+            voiceEngine = voiceEngine
+        )
+        val store = androidx.lifecycle.ViewModelStore()
+        @Suppress("UNCHECKED_CAST")
+        val managedVm = androidx.lifecycle.ViewModelProvider(
+            store,
+            object : androidx.lifecycle.ViewModelProvider.Factory {
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                    viewModel as T
+            }
+        )[com.example.ui.SparringViewModel::class.java]
+        try {
+            assertFalse(managedVm.verifyBirthYear("0000"))
+            assertFalse(managedVm.verifyBirthYear("1800"))
+            assertFalse(managedVm.verifyBirthYear("2099"))
+            assertFalse(managedVm.verifyBirthYear("99"))
+            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            assertFalse(managedVm.verifyBirthYear((currentYear - 16).toString()))
+            assertTrue(managedVm.verifyBirthYear("1995"))
+            Thread.sleep(100)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        } finally {
+            store.clear()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+    }
+
+    @Test
+    fun `ai client evaluateDuelTurn parses structured duel response and falls back across providers`() = runTest {
+        val validDuelJson = """
+            {
+              "user_score_delta": 9,
+              "opponent_score_delta": 7,
+              "judo_feedback": "Premise Inversion",
+              "rebuttal": "You carved through the weak premise cleanly, gladiator, yet my Stoic defense remains intact."
+            }
+        """.trimIndent()
+
+        val calls = mutableListOf<String>()
+        val client = NarcistosAiClient(
+            edenAiCaller = { calls += "edenai"; error("EdenAI temporary failure") },
+            openRouterCaller = { calls += "openrouter"; validDuelJson },
+            geminiCaller = { calls += "gemini"; validDuelJson }
+        )
+
+        val result = client.evaluateDuelTurn(
+            roomTitle = "The Stoic Citadel",
+            roomSubtitle = "Apatheia, Discipline & Amor Fati",
+            opponentName = "Tiberius Vance",
+            opponentRank = "Level 9 • Stoic Vanguard",
+            challengeAxiom = "Is detachment strength or cowardice?",
+            round = 1,
+            maxRounds = 3,
+            priorTurnsSummary = "",
+            userArgument = "Detachment clarifies judgment without erasing empathy."
+        )
+
+        assertEquals(9, result.userScoreDelta)
+        assertEquals(7, result.opponentScoreDelta)
+        assertEquals("Premise Inversion", result.judoFeedback)
+        assertTrue(result.rebuttal.contains("Stoic defense"))
+        assertEquals(listOf("edenai", "openrouter"), calls)
+    }
+
+    @Test
+    fun `view model sendDuelArgument uses AI evaluation and surfaces errors without faking rebuttals`() = runTest {
+        val voiceEngine = com.example.voice.NarcistosVoiceEngine(context)
+        val failingClient = NarcistosAiClient(
+            edenAiCaller = { error("EdenAI offline") },
+            openRouterCaller = { error("OpenRouter offline") },
+            geminiCaller = { error("Gemini offline") }
+        )
+        val viewModel = com.example.ui.SparringViewModel(
+            repository = repository,
+            aiClient = failingClient,
+            voiceEngine = voiceEngine
+        )
+        val store = androidx.lifecycle.ViewModelStore()
+        @Suppress("UNCHECKED_CAST")
+        val managedVm = androidx.lifecycle.ViewModelProvider(
+            store,
+            object : androidx.lifecycle.ViewModelProvider.Factory {
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                    viewModel as T
+            }
+        )[com.example.ui.SparringViewModel::class.java]
+
+        try {
+            val room = com.example.data.colosseum.ColosseumRooms.all.first()
+            managedVm.startDuel(room)
+            managedVm.sendDuelArgument("Foundational axioms rest on direct empirical consistency.")
+
+            val deadline = System.currentTimeMillis() + 2_000L
+            while (System.currentTimeMillis() < deadline) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                val current = managedVm.uiState.value.activeDuel
+                if (current != null && !current.isEvaluatingTurn) break
+                Thread.sleep(25)
+            }
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+            val duel = managedVm.uiState.value.activeDuel
+            assertTrue(duel != null)
+            assertFalse(duel!!.isEvaluatingTurn)
+            assertEquals(1, duel.turns.size)
+            assertTrue(!duel.errorMessage.isNullOrBlank())
+        } finally {
+            store.clear()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+    }
+
+    @Test
+    fun `marmalade tts model scoring and engine detection distinguish Kitten, Kokoro, and Pocket`() {
+        val installedEngine = com.example.voice.NarcistosVoiceEngine(
+            context = context,
+            installedTtsPackagesProvider = { setOf(com.example.voice.NarcistosVoiceEngine.MARMALADE_TTS_PACKAGE) }
+        )
+        assertTrue(installedEngine.state.value.isMarmaladeInstalled)
+        installedEngine.release()
+
+        val fallbackEngine = com.example.voice.NarcistosVoiceEngine(
+            context = context,
+            installedTtsPackagesProvider = { setOf("com.google.android.tts") }
+        )
+        assertFalse(fallbackEngine.state.value.isMarmaladeInstalled)
+        assertFalse(fallbackEngine.state.value.isUsingMarmalade)
+        fallbackEngine.release()
+
+        assertEquals(
+            com.example.data.ai.MarmaladeModelFamily.KITTEN_NANO,
+            com.example.voice.NarcistosVoiceEngine.inferMarmaladeModelFamily("en-us-kitten-nano-v1")
+        )
+        assertEquals(
+            com.example.data.ai.MarmaladeModelFamily.KOKORO_TTS,
+            com.example.voice.NarcistosVoiceEngine.inferMarmaladeModelFamily("af_heart_kokoro")
+        )
+        assertEquals(
+            com.example.data.ai.MarmaladeModelFamily.POCKET_TTS,
+            com.example.voice.NarcistosVoiceEngine.inferMarmaladeModelFamily("kyutai_pocket_alba")
+        )
+
+        val pocketPreset = com.example.data.ai.VoicePresets.byId("us_female")
+        val pocketScore = com.example.voice.NarcistosVoiceEngine.scoreVoiceCandidate(
+            voiceName = "kyutai_pocket_alba",
+            countryCode = "US",
+            quality = android.speech.tts.Voice.QUALITY_HIGH,
+            preset = pocketPreset,
+            targetModelFamily = com.example.data.ai.MarmaladeModelFamily.POCKET_TTS,
+            isUsingMarmalade = true
+        )
+        val mismatchScore = com.example.voice.NarcistosVoiceEngine.scoreVoiceCandidate(
+            voiceName = "kitten_nano_m",
+            countryCode = "GB",
+            quality = android.speech.tts.Voice.QUALITY_NORMAL,
+            preset = pocketPreset,
+            targetModelFamily = com.example.data.ai.MarmaladeModelFamily.POCKET_TTS,
+            isUsingMarmalade = true
+        )
+        assertTrue(pocketScore > mismatchScore)
+    }
+
+    @Test
+    fun `interruptAndListen cancels in-flight reply and immediately starts listening`() = runTest {
+        val voiceEngine = com.example.voice.NarcistosVoiceEngine(
+            context = context,
+            installedTtsPackagesProvider = { emptySet() },
+            speechRecognitionAvailabilityProvider = { true }
+        )
+        val slowClient = NarcistosAiClient(
+            edenAiCaller = {
+                kotlinx.coroutines.delay(5_000L)
+                """
+                {
+                  "arena_delta": 0,
+                  "definite_redirect": false,
+                  "detected_fallacies": [],
+                  "is_repetition": false,
+                  "judo_technique": "Late Reply",
+                  "steelman": null,
+                  "reply": "Should never arrive after interrupt."
+                }
+                """.trimIndent()
+            }
+        )
+        val viewModel = com.example.ui.SparringViewModel(
+            repository = repository,
+            aiClient = slowClient,
+            voiceEngine = voiceEngine
+        )
+        val store = androidx.lifecycle.ViewModelStore()
+        @Suppress("UNCHECKED_CAST")
+        val managedVm = androidx.lifecycle.ViewModelProvider(
+            store,
+            object : androidx.lifecycle.ViewModelProvider.Factory {
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                    viewModel as T
+            }
+        )[com.example.ui.SparringViewModel::class.java]
+
+        try {
+            managedVm.startLiveConversation()
+            val liveDeadline = System.currentTimeMillis() + 2_000L
+            while (System.currentTimeMillis() < liveDeadline) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                if (managedVm.uiState.value.isLiveConversationActive &&
+                    managedVm.uiState.value.voiceState.isListening
+                ) break
+                Thread.sleep(15)
+            }
+            assertTrue(managedVm.uiState.value.isLiveConversationActive)
+
+            managedVm.submitUserMessage("Test interruption premise")
+            val waitEvalDeadline = System.currentTimeMillis() + 2_000L
+            while (System.currentTimeMillis() < waitEvalDeadline) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                if (managedVm.uiState.value.aiTurnState is com.example.ui.AiTurnState.Evaluating) break
+                Thread.sleep(15)
+            }
+            assertTrue(managedVm.uiState.value.aiTurnState is com.example.ui.AiTurnState.Evaluating)
+
+            managedVm.interruptAndListen()
+            val interruptDeadline = System.currentTimeMillis() + 2_000L
+            while (System.currentTimeMillis() < interruptDeadline) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                if (managedVm.uiState.value.aiTurnState is com.example.ui.AiTurnState.Idle &&
+                    managedVm.uiState.value.voiceState.isListening
+                ) break
+                Thread.sleep(15)
+            }
+            assertTrue(managedVm.uiState.value.aiTurnState is com.example.ui.AiTurnState.Idle)
+            assertTrue(managedVm.uiState.value.voiceState.isListening)
+
+            // Verify lockout automatically disables live mode
+            repository.updateBoundaryState(arenaLevel = 10, turnsAtLevel = 0, triggerLockout = true)
+            val lockoutDeadline = System.currentTimeMillis() + 2_000L
+            while (System.currentTimeMillis() < lockoutDeadline) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                if (!managedVm.uiState.value.isLiveConversationActive) break
+                Thread.sleep(15)
+            }
+            assertFalse(managedVm.uiState.value.isLiveConversationActive)
+        } finally {
+            store.clear()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+    }
+
+    @Test
+    fun `chat input dock renders Live toggle and Interrupt button when speaking or evaluating`() {
+        var interrupted = false
+        var liveToggled = false
+
+        composeTestRule.setContent {
+            NarcistosTheme {
+                com.example.ui.ChatInputDock(
+                    inputText = "",
+                    onInputChange = {},
+                    isEvaluating = false,
+                    isListening = false,
+                    isSynthesizingVoice = false,
+                    isSpeaking = true,
+                    isLiveConversationActive = true,
+                    isUsingMarmalade = true,
+                    activeEngineLabel = "Marmalade (Kokoro TTS)",
+                    partialTranscript = "",
+                    onSend = {},
+                    onMicTap = {},
+                    onToggleLiveConversation = { liveToggled = true },
+                    onInterrupt = { interrupted = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("live_conversation_toggle_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("interrupt_conversation_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("interrupt_conversation_button").performClick()
+        composeTestRule.onNodeWithTag("live_conversation_toggle_button").performClick()
+
+        assertTrue(interrupted)
+        assertTrue(liveToggled)
+    }
+
+    @Test
+    fun `random persona battle with user-chosen axiom keeps conversation silent until user opens`() = runTest {
+        val voiceEngine = com.example.voice.NarcistosVoiceEngine(context)
+        val viewModel = com.example.ui.SparringViewModel(
+            repository = repository,
+            aiClient = NarcistosAiClient(),
+            voiceEngine = voiceEngine
+        )
+        val store = androidx.lifecycle.ViewModelStore()
+        @Suppress("UNCHECKED_CAST")
+        val managedVm = androidx.lifecycle.ViewModelProvider(
+            store,
+            object : androidx.lifecycle.ViewModelProvider.Factory {
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                    viewModel as T
+            }
+        )[com.example.ui.SparringViewModel::class.java]
+
+        try {
+            val persona = com.example.data.colosseum.BattlePersonas.all.first()
+
+            // Blank user-chosen axiom refuses to start the battle conversation
+            val blankStarted = managedVm.startRandomPersonaBattle(
+                persona = persona,
+                axiomSource = com.example.data.colosseum.AxiomSource.USER_CHOSEN,
+                userChosenAxiom = "   "
+            )
+            assertFalse(blankStarted)
+            assertTrue(managedVm.uiState.value.activeDuel == null)
+
+            // Valid user-chosen axiom starts battle with zero opponent messages (user speaks first)
+            val userStarted = managedVm.startRandomPersonaBattle(
+                persona = persona,
+                axiomSource = com.example.data.colosseum.AxiomSource.USER_CHOSEN,
+                userChosenAxiom = "Morality is aesthetic preference backed by force."
+            )
+            assertTrue(userStarted)
+            val deadline = System.currentTimeMillis() + 1_500L
+            while (System.currentTimeMillis() < deadline) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                if (managedVm.uiState.value.activeDuel != null) break
+                Thread.sleep(15)
+            }
+            val userAxiomDuel = managedVm.uiState.value.activeDuel!!
+            assertTrue(userAxiomDuel.isRandomBattle)
+            assertEquals(com.example.data.colosseum.AxiomSource.USER_CHOSEN, userAxiomDuel.axiomSource)
+            assertTrue(userAxiomDuel.turns.isEmpty())
+
+            // Opponent-chosen axiom starts the conversation immediately with persona's opening line
+            val oppStarted = managedVm.startRandomPersonaBattle(
+                persona = persona,
+                axiomSource = com.example.data.colosseum.AxiomSource.OPPONENT_CHOSEN,
+                userChosenAxiom = null
+            )
+            assertTrue(oppStarted)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            val oppAxiomDuel = managedVm.uiState.value.activeDuel!!
+            assertEquals(1, oppAxiomDuel.turns.size)
+            assertEquals(persona.signatureAxiom, oppAxiomDuel.challengeAxiom)
+        } finally {
+            store.clear()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+    }
+
+    @Test
+    fun `market purchases and founding philosophical orders spend earned battle credits`() = runTest {
+        // Starts with 50 credits -> cannot afford 100 CR Order yet
+        val tooEarly = repository.foundPhilosophicalOrder(
+            name = "Midnight Cynics",
+            motto = "Spare no illusion.",
+            emblem = com.example.data.colosseum.OrderEmblem.CYNIC_LANTERN,
+            founderName = "Challenger_Alpha"
+        )
+        assertEquals(com.example.data.local.OrderActionStatus.INSUFFICIENT_CREDITS, tooEarly)
+
+        // Purchase Iron Sophist title right away at lowered cost (35 CR -> 15 CR left)
+        val ironSophist = com.example.data.colosseum.MarketCatalog.byId("title_iron_sophist")!!
+        assertEquals(35, ironSophist.priceCredits)
+        val buyStatus = repository.purchaseMarketItem(ironSophist)
+        assertEquals(com.example.data.local.MarketPurchaseStatus.SUCCESS, buyStatus)
+
+        var profile = repository.colosseumProfile.first()
+        assertEquals(15, profile.credits)
+        assertEquals("IRON SOPHIST", profile.equippedTitle)
+        assertEquals("IRON SOPHIST", profile.badgeOfHonorText)
+
+        // Win one battle (+100 Credits -> 115 CR) -> found Philosophical Order (100 CR -> 15 CR left)
+        repository.recordDuelOutcome(userWon = true, earnedXp = 160, earnedCredits = 100)
+        assertEquals(115, repository.colosseumProfile.first().credits)
+
+        val foundStatus = repository.foundPhilosophicalOrder(
+            name = "Midnight Cynics",
+            motto = "Spare no illusion.",
+            emblem = com.example.data.colosseum.OrderEmblem.CYNIC_LANTERN,
+            founderName = "Challenger_Alpha"
+        )
+        assertEquals(com.example.data.local.OrderActionStatus.SUCCESS, foundStatus)
+
+        profile = repository.colosseumProfile.first()
+        assertEquals(15, profile.credits)
+        assertEquals("Midnight Cynics", profile.currentOrder?.name)
+        assertTrue(profile.currentOrder?.isCustomFounded == true)
+    }
+
+    @Test
+    fun `crucible gate renders Google Play one-time unlock when unowned`() {
+        composeTestRule.setContent {
+            NarcistosTheme {
+                com.example.ui.colosseum.ColosseumScreen(
+                    profile = com.example.data.colosseum.ColosseumProfile(
+                        hasCrucibleAccess = false,
+                        credits = 150
+                    ),
+                    billingState = com.example.billing.BillingUiState(),
+                    onStartDuel = { _, _ -> },
+                    onSubmitAxiom = { false },
+                    onUpdateUsername = {},
+                    onBackToChat = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("crucible_paywall_gate").assertIsDisplayed()
+        composeTestRule.onNodeWithText("UNLOCK THE CRUCIBLE • $2.99").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("unlock_crucible_play_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("gate_free_battle_button").performScrollTo().assertIsDisplayed()
     }
 }

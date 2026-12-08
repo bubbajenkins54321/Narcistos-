@@ -9,38 +9,47 @@ import androidx.lifecycle.viewModelScope
 import com.example.billing.BillingUiState
 import com.example.billing.ColosseumBillingManager
 import com.example.data.ai.ArenaBehavioralHealth
+import com.example.data.ai.MarmaladeModelFamily
 import com.example.data.ai.NarcistosAiClient
 import com.example.data.ai.NarcistosMode
 import com.example.data.ai.VoicePresets
 import com.example.data.ai.computeArenaBehavioralHealth
 import com.example.data.ai.evaluateArenaTransition
+import com.example.data.colosseum.AxiomSource
+import com.example.data.colosseum.BattlePersona
+import com.example.data.colosseum.ColosseumDuelState
+import com.example.data.colosseum.ColosseumProfile
+import com.example.data.colosseum.ColosseumRoom
+import com.example.data.colosseum.DefaultPhilosophicalOrders
+import com.example.data.colosseum.DuelTurn
+import com.example.data.colosseum.MainNavigationTab
+import com.example.data.colosseum.MarketItem
+import com.example.data.colosseum.OrderEmblem
+import com.example.data.colosseum.PhilosophicalOrder
 import com.example.data.local.BoundaryStateEntity
+import com.example.data.local.MarketPurchaseStatus
 import com.example.data.local.MessageEntity
 import com.example.data.local.NarcistosDatabase
 import com.example.data.local.NarcistosPreferences
+import com.example.data.local.OrderActionStatus
 import com.example.data.local.SparringRepository
 import com.example.data.local.UserPreferencesDataStore
 import com.example.voice.NarcistosVoiceEngine
 import com.example.voice.VoiceUiState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
-
-import com.example.data.colosseum.ColosseumDuelState
-import com.example.data.colosseum.ColosseumProfile
-import com.example.data.colosseum.ColosseumRoom
-import com.example.data.colosseum.DuelTurn
-import com.example.data.colosseum.MainNavigationTab
-import com.example.data.colosseum.SubscriptionTier
 
 sealed interface AiTurnState {
     data object Idle : AiTurnState
@@ -61,15 +70,18 @@ data class SparringUiState(
     val mode: NarcistosMode = NarcistosMode.ARENA_SPARRING,
     val autoSpeakEnabled: Boolean = true,
     val preferredVoicePresetId: String = VoicePresets.all.first().id,
+    val marmaladeModelFamily: MarmaladeModelFamily = MarmaladeModelFamily.AUTO,
     val preferredVoiceName: String? = null,
     val unfilteredLanguageEnabled: Boolean = false,
     val ageVerified18Plus: Boolean = false,
     val aiTurnState: AiTurnState = AiTurnState.Idle,
     val voiceState: VoiceUiState = VoiceUiState(),
+    val isLiveConversationActive: Boolean = false,
     val currentMainTab: MainNavigationTab = MainNavigationTab.MENTOR_CHAT,
     val colosseumProfile: ColosseumProfile = ColosseumProfile(),
     val activeDuel: ColosseumDuelState? = null,
     val axiomNotice: String? = null,
+    val marketNotice: String? = null,
     val billingState: BillingUiState = BillingUiState()
 ) {
     val isLockedOut: Boolean
@@ -85,9 +97,15 @@ class SparringViewModel(
 
     private val aiTurnState = MutableStateFlow<AiTurnState>(AiTurnState.Idle)
     private val lockoutRemainingSeconds = MutableStateFlow(0)
+    private val isLiveConversationActive = MutableStateFlow(false)
     private val currentMainTab = MutableStateFlow(MainNavigationTab.MENTOR_CHAT)
     private val activeDuel = MutableStateFlow<ColosseumDuelState?>(null)
     private val axiomNotice = MutableStateFlow<String?>(null)
+    private val marketNotice = MutableStateFlow<String?>(null)
+
+    private var activeTurnJob: Job? = null
+    private var liveAutoListenJob: Job? = null
+    private var consecutiveLiveSilenceTimeouts = 0
 
     private val billingFlow = billingManager?.state ?: flowOf(BillingUiState())
 
@@ -99,10 +117,12 @@ class SparringViewModel(
             aiTurnState,
             voiceEngine.state,
             lockoutRemainingSeconds,
+            isLiveConversationActive,
             currentMainTab,
             activeDuel,
             repository.colosseumProfile,
             axiomNotice,
+            marketNotice,
             billingFlow
         )
     ) { values ->
@@ -113,11 +133,13 @@ class SparringViewModel(
         val turnState = values[3] as AiTurnState
         val voice = values[4] as VoiceUiState
         val lockSeconds = values[5] as Int
-        val mainTab = values[6] as MainNavigationTab
-        val duel = values[7] as? ColosseumDuelState
-        val profile = values[8] as ColosseumProfile
-        val notice = values[9] as? String
-        val billing = values[10] as BillingUiState
+        val liveActive = values[6] as Boolean
+        val mainTab = values[7] as MainNavigationTab
+        val duel = values[8] as? ColosseumDuelState
+        val profile = values[9] as ColosseumProfile
+        val notice = values[10] as? String
+        val marketMsg = values[11] as? String
+        val billing = values[12] as BillingUiState
 
         val behavioralHealth = computeArenaBehavioralHealth(
             messages = messages,
@@ -135,20 +157,23 @@ class SparringViewModel(
             mode = prefs.mode,
             autoSpeakEnabled = prefs.autoSpeakEnabled,
             preferredVoicePresetId = prefs.preferredVoicePresetId,
+            marmaladeModelFamily = prefs.marmaladeModelFamily,
             preferredVoiceName = prefs.preferredVoiceName,
             unfilteredLanguageEnabled = prefs.unfilteredLanguageEnabled,
             ageVerified18Plus = prefs.ageVerified18Plus,
             aiTurnState = turnState,
             voiceState = voice,
+            isLiveConversationActive = liveActive,
             currentMainTab = mainTab,
             colosseumProfile = profile,
             activeDuel = duel,
             axiomNotice = notice,
+            marketNotice = marketMsg,
             billingState = billing
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
+        started = SharingStarted.Eagerly,
         initialValue = SparringUiState()
     )
 
@@ -160,36 +185,89 @@ class SparringViewModel(
             viewModelScope.launch {
                 manager.state.collect { billing ->
                     if (billing.hasSyncedWithPlayStore) {
-                        val targetTier = if (billing.hasActiveSubscription) {
-                            SubscriptionTier.MENTAL_GLADIATORS
-                        } else {
-                            SubscriptionTier.FAILED_AUXILIARY
-                        }
-                        val currentTier = repository.colosseumProfile.first().tier
-                        if (currentTier != targetTier) {
-                            repository.setColosseumTier(targetTier)
-                            axiomNotice.value = if (targetTier.isPaid) {
-                                "Honor unlocked: Mental Gladiators badge active via Google Play!"
+                        val currentAccess = repository.colosseumProfile.first().hasCrucibleAccess
+                        if (currentAccess != billing.hasCrucibleAccess) {
+                            repository.setCrucibleAccess(billing.hasCrucibleAccess)
+                            axiomNotice.value = if (billing.hasCrucibleAccess) {
+                                "The Crucible unlocked via Google Play!"
                             } else {
-                                "Mental Gladiators subscription inactive. Reverted to Failed Auxiliary."
+                                "Crucible access not active on this Google Play account."
                             }
                         }
                     }
                 }
             }
         }
-        startLockoutTicker()
+        setupLiveVoiceLoop()
+        observeLockoutState()
     }
 
-    private fun startLockoutTicker() {
+    private fun setupLiveVoiceLoop() {
+        voiceEngine.setOnUtteranceCompletedListener {
+            if (isLiveConversationActive.value &&
+                !uiState.value.isLockedOut &&
+                currentMainTab.value == MainNavigationTab.MENTOR_CHAT &&
+                aiTurnState.value !is AiTurnState.Evaluating
+            ) {
+                scheduleLiveListeningResume(delayMs = LIVE_ECHO_SETTLE_DELAY_MS)
+            }
+        }
+        voiceEngine.setOnListeningTimeoutListener {
+            if (!isLiveConversationActive.value) return@setOnListeningTimeoutListener
+            if (consecutiveLiveSilenceTimeouts < MAX_LIVE_SILENCE_RETRIES &&
+                !uiState.value.isLockedOut &&
+                currentMainTab.value == MainNavigationTab.MENTOR_CHAT
+            ) {
+                consecutiveLiveSilenceTimeouts++
+                scheduleLiveListeningResume(delayMs = LIVE_RETRY_DELAY_MS)
+            } else {
+                consecutiveLiveSilenceTimeouts = 0
+                isLiveConversationActive.value = false
+            }
+        }
+    }
+
+    private fun scheduleLiveListeningResume(delayMs: Long) {
+        liveAutoListenJob?.cancel()
+        liveAutoListenJob = viewModelScope.launch {
+            delay(delayMs)
+            if (isLiveConversationActive.value &&
+                !uiState.value.isLockedOut &&
+                currentMainTab.value == MainNavigationTab.MENTOR_CHAT &&
+                aiTurnState.value !is AiTurnState.Evaluating
+            ) {
+                startListeningInternal()
+            }
+        }
+    }
+
+    private fun startListeningInternal() {
+        voiceEngine.startListening { text ->
+            consecutiveLiveSilenceTimeouts = 0
+            if (text.isNotBlank()) {
+                submitUserMessage(text)
+            }
+        }
+    }
+
+    private fun observeLockoutState() {
         viewModelScope.launch {
-            while (true) {
-                delay(1000L)
-                val boundary = repository.getCurrentBoundaryState()
-                val rem = repository.computeRemainingLockoutSeconds(boundary)
-                lockoutRemainingSeconds.value = rem
-                if (rem <= 0 && boundary.lockedUntilWallMs != null) {
-                    repository.clearExpiredLockout()
+            repository.boundaryState.collectLatest { boundary ->
+                if (boundary.lockedUntilWallMs == null) {
+                    lockoutRemainingSeconds.value = 0
+                } else {
+                    while (true) {
+                        val rem = repository.computeRemainingLockoutSeconds(boundary)
+                        lockoutRemainingSeconds.value = rem
+                        if (rem > 0 && isLiveConversationActive.value) {
+                            stopLiveConversation()
+                        }
+                        if (rem <= 0) {
+                            repository.clearExpiredLockout()
+                            break
+                        }
+                        delay(1000L)
+                    }
                 }
             }
         }
@@ -205,20 +283,33 @@ class SparringViewModel(
         if (uiState.value.isLockedOut) return
         if (aiTurnState.value is AiTurnState.Evaluating) return
 
-        viewModelScope.launch {
+        liveAutoListenJob?.cancel()
+        activeTurnJob?.cancel()
+
+        activeTurnJob = viewModelScope.launch {
+            val currentBoundary = repository.getCurrentBoundaryState()
+            if (currentBoundary.arenaLevel >= 10 &&
+                repository.computeRemainingLockoutSeconds(currentBoundary) > 0
+            ) {
+                return@launch
+            }
+
             repository.appendUserMessage(trimmed)
             aiTurnState.value = AiTurnState.Evaluating
 
             try {
-                val currentBoundary = repository.getCurrentBoundaryState()
+                val prefs = repository.preferences.first()
+                val recentMessages = repository.messages.first()
+                val profile = repository.colosseumProfile.first()
+
                 val result = aiClient.evaluateTurn(
                     userMessage = trimmed,
-                    recentHistory = uiState.value.messages,
+                    recentHistory = recentMessages,
                     currentArenaLevel = currentBoundary.arenaLevel,
                     turnsAtLevel = currentBoundary.turnsAtLevel,
-                    personalityDial = uiState.value.personalityDial,
-                    mode = uiState.value.mode,
-                    unfilteredLanguage = uiState.value.unfilteredLanguageEnabled
+                    personalityDial = prefs.personalityDial,
+                    mode = prefs.mode,
+                    unfilteredLanguage = prefs.unfilteredLanguageEnabled
                 )
 
                 val transition = evaluateArenaTransition(
@@ -233,6 +324,10 @@ class SparringViewModel(
                     turnsAtLevel = transition.newTurnsAtLevel,
                     triggerLockout = transition.triggerLockout
                 )
+
+                if (transition.triggerLockout) {
+                    stopLiveConversation()
+                }
 
                 repository.appendNarcistosMessage(
                     content = result.reply,
@@ -251,18 +346,35 @@ class SparringViewModel(
                         else -> 0
                     }
                     if (baseXp > 0) {
-                        val multiplier = if (uiState.value.colosseumProfile.tier.isPaid) 2 else 1
-                        repository.awardSparringXp(baseXp * multiplier)
+                        repository.awardSparringXp(baseXp)
                     }
                 }
 
-                if (uiState.value.autoSpeakEnabled) {
-                    voiceEngine.speak(result.reply, uiState.value.preferredVoicePresetId, uiState.value.preferredVoiceName)
-                }
-
                 aiTurnState.value = AiTurnState.Idle
+
+                if (prefs.autoSpeakEnabled && !transition.triggerLockout) {
+                    voiceEngine.speak(
+                        text = result.reply,
+                        presetId = prefs.preferredVoicePresetId,
+                        preferredVoiceName = prefs.preferredVoiceName,
+                        modelFamily = prefs.marmaladeModelFamily,
+                        mode = prefs.mode
+                    )
+                } else if (isLiveConversationActive.value && !transition.triggerLockout) {
+                    scheduleLiveListeningResume(delayMs = LIVE_ECHO_SETTLE_DELAY_MS)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI turn timed out", e)
+                aiTurnState.value = AiTurnState.Error(
+                    message = "Cynical Sage timed out. Please try again.",
+                    failedInput = trimmed
+                )
+            } catch (e: CancellationException) {
+                if (aiTurnState.value is AiTurnState.Evaluating) {
+                    aiTurnState.value = AiTurnState.Idle
+                }
+                throw e
             } catch (e: Exception) {
-                if (e is CancellationException) throw e
                 Log.e(TAG, "AI turn failed", e)
                 aiTurnState.value = AiTurnState.Error(
                     message = e.localizedMessage ?: "Unknown cognitive turbulence",
@@ -270,6 +382,58 @@ class SparringViewModel(
                 )
             }
         }
+    }
+
+    fun toggleLiveConversation() {
+        if (isLiveConversationActive.value) {
+            stopLiveConversation()
+        } else {
+            startLiveConversation()
+        }
+    }
+
+    fun startLiveConversation() {
+        if (uiState.value.isLockedOut) return
+        consecutiveLiveSilenceTimeouts = 0
+        isLiveConversationActive.value = true
+        liveAutoListenJob?.cancel()
+        if (aiTurnState.value is AiTurnState.Error) {
+            aiTurnState.value = AiTurnState.Idle
+        }
+        val voice = voiceEngine.state.value
+        if (aiTurnState.value !is AiTurnState.Evaluating &&
+            !voice.isSpeaking &&
+            !voice.isSynthesizingVoice
+        ) {
+            startListeningInternal()
+        }
+    }
+
+    fun stopLiveConversation() {
+        consecutiveLiveSilenceTimeouts = 0
+        isLiveConversationActive.value = false
+        liveAutoListenJob?.cancel()
+        liveAutoListenJob = null
+        voiceEngine.stopListening()
+        voiceEngine.bargeIn()
+    }
+
+    /**
+     * Interrupt button handler: immediately cancels any active reply/generation,
+     * stops speech synthesis, and begins listening right away.
+     */
+    fun interruptAndListen() {
+        if (uiState.value.isLockedOut) return
+        consecutiveLiveSilenceTimeouts = 0
+        liveAutoListenJob?.cancel()
+        liveAutoListenJob = null
+        activeTurnJob?.cancel()
+        activeTurnJob = null
+        if (aiTurnState.value is AiTurnState.Evaluating || aiTurnState.value is AiTurnState.Error) {
+            aiTurnState.value = AiTurnState.Idle
+        }
+        voiceEngine.bargeIn()
+        startListeningInternal()
     }
 
     fun retryLastFailedMessage() {
@@ -314,18 +478,58 @@ class SparringViewModel(
     fun setVoicePresetId(presetId: String) {
         viewModelScope.launch {
             repository.setVoicePresetId(presetId)
-            val preset = VoicePresets.byId(presetId)
-            voiceEngine.speak("Voice preset adjusted to ${preset.label}. Clarity of thought is paramount.", presetId, null)
+            val prefs = repository.preferences.first()
+            if (prefs.autoSpeakEnabled) {
+                val preset = VoicePresets.byId(presetId)
+                voiceEngine.speak(
+                    text = "Voice preset adjusted to ${preset.label}. Clarity of thought is paramount.",
+                    presetId = presetId,
+                    preferredVoiceName = null,
+                    modelFamily = prefs.marmaladeModelFamily,
+                    mode = prefs.mode
+                )
+            }
+        }
+    }
+
+    fun setMarmaladeModelFamily(family: MarmaladeModelFamily) {
+        viewModelScope.launch {
+            repository.setMarmaladeModelFamily(family)
+            val prefs = repository.preferences.first()
+            if (prefs.autoSpeakEnabled) {
+                voiceEngine.speak(
+                    text = "Marmalade model preference set to ${family.displayName}.",
+                    presetId = prefs.preferredVoicePresetId,
+                    preferredVoiceName = null,
+                    modelFamily = family,
+                    mode = prefs.mode
+                )
+            }
         }
     }
 
     fun setPreferredVoiceName(voiceName: String?) {
         viewModelScope.launch {
             repository.setPreferredVoiceName(voiceName)
-            if (!voiceName.isNullOrBlank()) {
-                voiceEngine.speak("Device voice override selected.", uiState.value.preferredVoicePresetId, voiceName)
+            val prefs = repository.preferences.first()
+            if (!voiceName.isNullOrBlank() && prefs.autoSpeakEnabled) {
+                voiceEngine.speak(
+                    text = "Marmalade voice override selected.",
+                    presetId = prefs.preferredVoicePresetId,
+                    preferredVoiceName = voiceName,
+                    modelFamily = prefs.marmaladeModelFamily,
+                    mode = prefs.mode
+                )
             }
         }
+    }
+
+    fun refreshVoiceEngine() {
+        voiceEngine.refreshTtsEngine()
+    }
+
+    fun openSystemTtsSettings(context: Context) {
+        NarcistosVoiceEngine.openSystemTtsSettings(context)
     }
 
     fun verifyBirthYearAndEnableUnfiltered(yearStr: String): Boolean {
@@ -333,12 +537,21 @@ class SparringViewModel(
     }
 
     fun verifyBirthYear(yearStr: String): Boolean {
-        val year = yearStr.toIntOrNull() ?: return false
+        val trimmed = yearStr.trim()
+        if (trimmed.length != 4 || !trimmed.all { it.isDigit() }) {
+            return false
+        }
+        val year = trimmed.toIntOrNull() ?: return false
         val currentYear = Calendar.getInstance().get(Calendar.YEAR)
-        val age = currentYear - year
-        val is18Plus = age >= 18
+        if (year !in MIN_VALID_BIRTH_YEAR..currentYear) {
+            return false
+        }
+        val is18Plus = (currentYear - year) >= 18
         viewModelScope.launch {
-            repository.setAgeVerifiedAndEnableUnfiltered(verified = is18Plus, enableUnfiltered = is18Plus)
+            repository.setAgeVerifiedAndEnableUnfiltered(
+                verified = is18Plus,
+                enableUnfiltered = is18Plus
+            )
         }
         return is18Plus
     }
@@ -358,12 +571,18 @@ class SparringViewModel(
     }
 
     fun testVoice() {
-        val preset = VoicePresets.byId(uiState.value.preferredVoicePresetId)
-        voiceEngine.speak(
-            "This is the voice of your philosophical sidekick. Sharp, stoic, and unimpressed by dogma.",
-            preset.id,
-            uiState.value.preferredVoiceName
-        )
+        viewModelScope.launch {
+            val prefs = repository.preferences.first()
+            val preset = VoicePresets.byId(prefs.preferredVoicePresetId)
+            voiceEngine.speak(
+                text = "This is Cynical Sage speaking through Marmalade voice synthesis. Sharp, stoic, and unimpressed by dogma.",
+                presetId = preset.id,
+                preferredVoiceName = prefs.preferredVoiceName,
+                modelFamily = prefs.marmaladeModelFamily,
+                mode = prefs.mode,
+                isExplicitTest = true
+            )
+        }
     }
 
     fun stopSpeaking() {
@@ -371,14 +590,11 @@ class SparringViewModel(
     }
 
     fun toggleVoiceListening() {
+        consecutiveLiveSilenceTimeouts = 0
         if (voiceEngine.state.value.isListening) {
             voiceEngine.stopListening()
         } else {
-            voiceEngine.startListening { text ->
-                if (text.isNotBlank()) {
-                    submitUserMessage(text)
-                }
-            }
+            startListeningInternal()
         }
     }
 
@@ -395,6 +611,9 @@ class SparringViewModel(
     }
 
     fun resetSparringThread() {
+        stopLiveConversation()
+        activeTurnJob?.cancel()
+        activeTurnJob = null
         viewModelScope.launch {
             repository.resetSparringThread()
             aiTurnState.value = AiTurnState.Idle
@@ -402,11 +621,14 @@ class SparringViewModel(
     }
 
     fun selectMainTab(tab: MainNavigationTab) {
+        if (tab != MainNavigationTab.MENTOR_CHAT && isLiveConversationActive.value) {
+            stopLiveConversation()
+        }
         currentMainTab.value = tab
     }
 
-    fun subscribeMentalGladiators(activity: Activity) {
-        billingManager?.launchSubscriptionPurchase(activity)
+    fun unlockCrucibleAccess(activity: Activity) {
+        billingManager?.launchCruciblePurchase(activity)
     }
 
     fun restorePlayPurchases() {
@@ -415,10 +637,6 @@ class SparringViewModel(
 
     fun refreshPlayPurchases() {
         billingManager?.refreshPurchases(showUserFeedback = false)
-    }
-
-    fun openManageSubscription(context: Context) {
-        billingManager?.openManageSubscription(context)
     }
 
     fun setColosseumUsername(username: String) {
@@ -431,18 +649,19 @@ class SparringViewModel(
         val trimmed = axiomText.trim()
         if (trimmed.isEmpty()) return false
         val profile = uiState.value.colosseumProfile
-        if (!profile.tier.isPaid) {
-            axiomNotice.value = "Failed Auxiliary cannot post axioms to the global Colosseum. Upgrade to Mental Gladiators to challenge the entire arena."
+        if (!profile.hasCrucibleAccess) {
+            axiomNotice.value = "Unlock The Crucible via Google Play to publish custom axioms on the board."
             return false
         }
         viewModelScope.launch {
+            val freshProfile = repository.colosseumProfile.first()
             val success = repository.addCustomAxiomChallenge(
                 axiom = trimmed,
-                authorName = profile.username,
-                authorLevel = profile.level
+                authorName = freshProfile.username,
+                authorLevel = freshProfile.level
             )
             axiomNotice.value = if (success) {
-                "Axiom posted to The Colosseum for all gladiators to challenge!"
+                "Axiom posted to your Crucible Axiom Board!"
             } else {
                 "Failed to post axiom."
             }
@@ -450,19 +669,90 @@ class SparringViewModel(
         return true
     }
 
+    /**
+     * Starts a Free-to-Play Battle against a randomly drawn model persona.
+     * If [axiomSource] is [AxiomSource.USER_CHOSEN], the user sets the axiom and the opponent
+     * waits silently without starting the conversation until the user delivers Round 1.
+     * If [userChosenAxiom] is blank while [AxiomSource.USER_CHOSEN] is active, returns false and does not start.
+     */
+    fun startRandomPersonaBattle(
+        persona: BattlePersona,
+        axiomSource: AxiomSource,
+        userChosenAxiom: String?
+    ): Boolean {
+        val chosenTopic: String
+        val initialTurns: List<DuelTurn>
+        if (axiomSource == AxiomSource.USER_CHOSEN) {
+            val trimmed = userChosenAxiom?.trim().orEmpty()
+            if (trimmed.isEmpty()) {
+                return false
+            }
+            chosenTopic = trimmed
+            initialTurns = emptyList()
+        } else {
+            chosenTopic = persona.signatureAxiom
+            initialTurns = listOf(
+                DuelTurn(
+                    turnNumber = 0,
+                    speakerName = persona.name,
+                    isUser = false,
+                    argumentText = persona.openingLine,
+                    judoFeedback = "${persona.archetype} Opening"
+                )
+            )
+        }
+
+        val battleRoom = ColosseumRoom(
+            id = "battle_${persona.id}",
+            title = persona.chamberTitle,
+            subtitle = persona.chamberSubtitle,
+            topic = chosenTopic,
+            defaultOpponentName = persona.name,
+            defaultOpponentRank = persona.rankLabel,
+            requiresCrucibleUnlock = false
+        )
+
+        stopLiveConversation()
+        activeDuel.value = ColosseumDuelState(
+            room = battleRoom,
+            challengeAxiom = chosenTopic,
+            opponentName = persona.name,
+            opponentRank = persona.rankLabel,
+            isRandomBattle = true,
+            axiomSource = axiomSource,
+            persona = persona,
+            turns = initialTurns,
+            currentRound = 1,
+            maxRounds = 3,
+            userScore = 0,
+            opponentScore = 0,
+            isFinished = false,
+            userWon = false,
+            creditsEarned = 0,
+            xpEarned = 0,
+            isEvaluatingTurn = false,
+            errorMessage = null
+        )
+        return true
+    }
+
     fun startDuel(room: ColosseumRoom, challengeAxiom: String? = null) {
         val topic = challengeAxiom ?: room.topic
+        stopLiveConversation()
         activeDuel.value = ColosseumDuelState(
             room = room,
             challengeAxiom = topic,
             opponentName = room.defaultOpponentName,
             opponentRank = room.defaultOpponentRank,
+            isRandomBattle = false,
+            axiomSource = AxiomSource.OPPONENT_CHOSEN,
+            persona = null,
             turns = listOf(
                 DuelTurn(
                     turnNumber = 0,
                     speakerName = room.defaultOpponentName,
                     isUser = false,
-                    argumentText = "I hold this premise: \"$topic\". Challenge it if your logic is not bankrupt, gladiator.",
+                    argumentText = "I hold this premise: \"$topic\". Challenge it if your logic is not bankrupt.",
                     judoFeedback = "Opening Stance"
                 )
             ),
@@ -472,7 +762,10 @@ class SparringViewModel(
             opponentScore = 0,
             isFinished = false,
             userWon = false,
-            isEvaluatingTurn = false
+            creditsEarned = 0,
+            xpEarned = 0,
+            isEvaluatingTurn = false,
+            errorMessage = null
         )
     }
 
@@ -482,76 +775,104 @@ class SparringViewModel(
         val duel = activeDuel.value ?: return
         if (duel.isFinished || duel.isEvaluatingTurn) return
 
-        val profile = uiState.value.colosseumProfile
         val round = duel.currentRound
+        val priorSummary = duel.turns.takeLast(6).joinToString(separator = "\n") { turn ->
+            "${turn.speakerName}: ${turn.argumentText}"
+        }
 
-        activeDuel.value = duel.copy(isEvaluatingTurn = true)
+        activeDuel.value = duel.copy(
+            isEvaluatingTurn = true,
+            errorMessage = null
+        )
 
         viewModelScope.launch {
-            delay(350L)
+            try {
+                val profile = repository.colosseumProfile.first()
+                val personaSubtitle = duel.persona?.let {
+                    "${duel.room.subtitle} • Archetype: ${it.archetype} (${it.styleSummary})"
+                } ?: duel.room.subtitle
 
-            val userScoreDelta = (7..10).random()
-            val oppScoreDelta = (6..9).random()
+                val evaluation = aiClient.evaluateDuelTurn(
+                    roomTitle = duel.room.title,
+                    roomSubtitle = personaSubtitle,
+                    opponentName = duel.opponentName,
+                    opponentRank = duel.opponentRank,
+                    challengeAxiom = duel.challengeAxiom,
+                    round = round,
+                    maxRounds = duel.maxRounds,
+                    priorTurnsSummary = priorSummary,
+                    userArgument = trimmed
+                )
 
-            val userTurn = DuelTurn(
-                turnNumber = round,
-                speakerName = profile.username,
-                isUser = true,
-                argumentText = trimmed,
-                scoreDelta = userScoreDelta
-            )
+                val userTurn = DuelTurn(
+                    turnNumber = round,
+                    speakerName = profile.username,
+                    isUser = true,
+                    argumentText = trimmed,
+                    scoreDelta = evaluation.userScoreDelta
+                )
 
-            val oppCounterText = generateOpponentRebuttal(duel.room, trimmed, round)
-            val oppTurn = DuelTurn(
-                turnNumber = round,
-                speakerName = duel.opponentName,
-                isUser = false,
-                argumentText = oppCounterText.first,
-                judoFeedback = oppCounterText.second,
-                scoreDelta = oppScoreDelta
-            )
+                val oppTurn = DuelTurn(
+                    turnNumber = round,
+                    speakerName = duel.opponentName,
+                    isUser = false,
+                    argumentText = evaluation.rebuttal,
+                    judoFeedback = evaluation.judoFeedback,
+                    scoreDelta = evaluation.opponentScoreDelta
+                )
 
-            val newTurns = duel.turns + userTurn + oppTurn
-            val totalUser = duel.userScore + userScoreDelta
-            val totalOpp = duel.opponentScore + oppScoreDelta
-            val isFinal = round >= duel.maxRounds
-            val userWon = totalUser >= totalOpp
+                val newTurns = duel.turns + userTurn + oppTurn
+                val totalUser = duel.userScore + evaluation.userScoreDelta
+                val totalOpp = duel.opponentScore + evaluation.opponentScoreDelta
+                val isFinal = round >= duel.maxRounds
+                val userWon = totalUser >= totalOpp
 
-            if (isFinal) {
-                val earnedXp = if (userWon) {
-                    if (profile.tier.isPaid) 300 else 160
-                } else {
-                    60
+                var earnedXp = 0
+                var earnedCredits = 0
+                if (isFinal) {
+                    earnedXp = if (userWon) {
+                        if (profile.hasCrucibleAccess && !duel.isRandomBattle) 220 else 160
+                    } else {
+                        60
+                    }
+                    val baseCredits = if (userWon) BATTLE_WIN_CREDITS else BATTLE_LOSS_CREDITS
+                    val hasDoubleToken = userWon && profile.doubleCreditsTokens > 0
+                    earnedCredits = if (hasDoubleToken) baseCredits * 2 else baseCredits
+                    repository.recordDuelOutcome(
+                        userWon = userWon,
+                        earnedXp = earnedXp,
+                        earnedCredits = earnedCredits,
+                        consumeDoubleCreditsToken = hasDoubleToken
+                    )
                 }
-                repository.recordDuelOutcome(userWon = userWon, earnedXp = earnedXp)
+
+                activeDuel.value = duel.copy(
+                    turns = newTurns,
+                    currentRound = if (isFinal) round else round + 1,
+                    userScore = totalUser,
+                    opponentScore = totalOpp,
+                    isFinished = isFinal,
+                    userWon = userWon,
+                    creditsEarned = earnedCredits,
+                    xpEarned = earnedXp,
+                    isEvaluatingTurn = false,
+                    errorMessage = null
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Duel turn timed out", e)
+                activeDuel.value = activeDuel.value?.copy(
+                    isEvaluatingTurn = false,
+                    errorMessage = "Battle evaluation timed out. Submit your strike again."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Duel turn failed", e)
+                activeDuel.value = activeDuel.value?.copy(
+                    isEvaluatingTurn = false,
+                    errorMessage = e.localizedMessage ?: "Unable to evaluate battle strike."
+                )
             }
-
-            activeDuel.value = duel.copy(
-                turns = newTurns,
-                currentRound = if (isFinal) round else round + 1,
-                userScore = totalUser,
-                opponentScore = totalOpp,
-                isFinished = isFinal,
-                userWon = userWon,
-                isEvaluatingTurn = false
-            )
-        }
-    }
-
-    private fun generateOpponentRebuttal(room: ColosseumRoom, userText: String, round: Int): Pair<String, String> {
-        return when (round) {
-            1 -> Pair(
-                "You assume that premise without defining your foundational terms. If your definition shifts under scrutiny, the syllogism collapses like wet sand.",
-                "Premise Inversion"
-            )
-            2 -> Pair(
-                "Sharp counter, but you committed a subtle false dichotomy. The choice isn't between pure dogma and nihilism—there is an unexamined third path.",
-                "False Dilemma Callout"
-            )
-            else -> Pair(
-                "A formidable closing argument. You steelmanned the weakness cleanly, though my citadel still stands with Stoic composure.",
-                "Steelman Counter"
-            )
         }
     }
 
@@ -559,18 +880,113 @@ class SparringViewModel(
         activeDuel.value = null
     }
 
+    fun purchaseMarketItem(item: MarketItem) {
+        viewModelScope.launch {
+            when (repository.purchaseMarketItem(item)) {
+                MarketPurchaseStatus.SUCCESS -> {
+                    marketNotice.value = if (item.isConsumable) {
+                        "Purchased ${item.title}! Ready for battle or sparring."
+                    } else {
+                        "Purchased & equipped '${item.badgeText}'!"
+                    }
+                }
+                MarketPurchaseStatus.INSUFFICIENT_CREDITS -> {
+                    marketNotice.value = "Need ${item.priceCredits} Credits for ${item.title}. Win Battles to earn more!"
+                }
+                MarketPurchaseStatus.ALREADY_OWNED -> {
+                    repository.equipTitle(item.badgeText)
+                    marketNotice.value = "Equipped '${item.badgeText}'."
+                }
+            }
+        }
+    }
+
+    fun equipMarketTitle(titleBadge: String?) {
+        viewModelScope.launch {
+            repository.equipTitle(titleBadge)
+            marketNotice.value = if (titleBadge.isNullOrBlank()) {
+                "Title unequipped."
+            } else {
+                "Equipped title: $titleBadge"
+            }
+        }
+    }
+
+    fun useComposureTonic() {
+        viewModelScope.launch {
+            val applied = repository.useComposureTonic()
+            marketNotice.value = if (applied) {
+                "Composure Tonic used! Sage's Rules elevation stepped down by 2 levels."
+            } else {
+                "Composure Tonic unavailable (none left or currently in Sage Exile)."
+            }
+        }
+    }
+
+    fun foundPhilosophicalOrder(name: String, motto: String, emblem: OrderEmblem) {
+        viewModelScope.launch {
+            val founder = repository.colosseumProfile.first().username
+            when (repository.foundPhilosophicalOrder(name, motto, emblem, founder)) {
+                OrderActionStatus.SUCCESS -> {
+                    marketNotice.value = "Founded Order '$name'!"
+                }
+                OrderActionStatus.INSUFFICIENT_CREDITS -> {
+                    marketNotice.value =
+                        "Founding an Order requires ${DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS} Credits. Win Battles to build your treasury!"
+                }
+                OrderActionStatus.INVALID_INPUT -> {
+                    marketNotice.value = "Enter an Order name (3+ chars) and creed motto (4+ chars)."
+                }
+            }
+        }
+    }
+
+    fun joinPhilosophicalOrder(order: PhilosophicalOrder) {
+        viewModelScope.launch {
+            when (repository.joinPhilosophicalOrder(order)) {
+                OrderActionStatus.SUCCESS -> {
+                    marketNotice.value = "Joined ${order.name}!"
+                }
+                OrderActionStatus.INSUFFICIENT_CREDITS -> {
+                    marketNotice.value =
+                        "Joining ${order.name} costs ${DefaultPhilosophicalOrders.JOIN_ORDER_COST_CREDITS} Credits."
+                }
+                OrderActionStatus.INVALID_INPUT -> Unit
+            }
+        }
+    }
+
+    fun leavePhilosophicalOrder() {
+        viewModelScope.launch {
+            repository.leavePhilosophicalOrder()
+            marketNotice.value = "Departed your current Order."
+        }
+    }
+
     fun dismissAxiomNotice() {
         axiomNotice.value = null
     }
 
+    fun dismissMarketNotice() {
+        marketNotice.value = null
+    }
+
     override fun onCleared() {
         super.onCleared()
+        liveAutoListenJob?.cancel()
+        activeTurnJob?.cancel()
         voiceEngine.release()
         billingManager?.release()
     }
 
     companion object {
         private const val TAG = "SparringViewModel"
+        private const val MIN_VALID_BIRTH_YEAR = 1900
+        private const val LIVE_ECHO_SETTLE_DELAY_MS = 260L
+        private const val LIVE_RETRY_DELAY_MS = 350L
+        private const val MAX_LIVE_SILENCE_RETRIES = 1
+        const val BATTLE_WIN_CREDITS = 100
+        const val BATTLE_LOSS_CREDITS = 25
 
         fun factory(context: Context): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
@@ -71,9 +72,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ai.DialProfiles
+import com.example.data.ai.MarmaladeModelFamily
 import com.example.data.ai.NarcistosMode
 import com.example.data.ai.VoicePresets
-import com.example.data.colosseum.SubscriptionTier
 import com.example.ui.colosseum.UserProgressionCrest
 import com.example.ui.theme.AmberFallacy
 import com.example.ui.theme.CobaltJudo
@@ -113,7 +114,7 @@ fun TacticalSidePane(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "ARENA TELEMETRY",
+                text = "SAGE TELEMETRY",
                 style = MaterialTheme.typography.labelMedium,
                 color = TextSecondary
             )
@@ -174,6 +175,11 @@ fun TacticalSidePane(
                         color = CobaltJudo
                     )
                     Text(
+                        text = "Model: ${uiState.marmaladeModelFamily.displayName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                    Text(
                         text = if (uiState.unfilteredLanguageEnabled) {
                             "Tone: Unfiltered Edge (18+)"
                         } else {
@@ -201,7 +207,7 @@ fun TacticalSidePane(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "Arena, Mode & Voice", color = TextPrimary)
+                Text(text = "Sage Mode & Voice", color = TextPrimary)
             }
         }
     }
@@ -215,12 +221,15 @@ fun SettingsSheetContent(
     onDialChange: (Int) -> Unit,
     onRequestToggleUnfiltered: (Boolean) -> Unit,
     onAutoSpeakToggle: (Boolean) -> Unit,
+    onMarmaladeModelSelected: (MarmaladeModelFamily) -> Unit,
     onVoicePresetSelected: (String) -> Unit,
     onVoiceSelected: (String?) -> Unit,
     onTestVoice: () -> Unit,
-    onSubscribeMentalGladiators: () -> Unit,
+    onRefreshVoiceEngine: () -> Unit,
+    onOpenTtsSettings: () -> Unit,
+    onUnlockCruciblePlay: () -> Unit,
     onRestorePurchases: () -> Unit,
-    onManageSubscription: () -> Unit,
+    onOpenMarket: () -> Unit,
     onResetThread: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -256,14 +265,14 @@ fun SettingsSheetContent(
             }
         }
 
-        // Mental Gladiators Subscription & Rank Badge Card (Google Play Billing)
+        // Free-to-Play Profile, Credits & One-Time Crucible Access Card (Google Play)
         val profile = uiState.colosseumProfile
         val billing = uiState.billingState
-        val isPaid = profile.tier.isPaid
+        val hasCrucible = profile.hasCrucibleAccess
         Surface(
             color = ObsidianElevated,
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.5.dp, if (isPaid) CrimsonAccent else ObsidianBorder)
+            border = BorderStroke(1.5.dp, if (hasCrucible) CrimsonAccent else ObsidianBorder)
         ) {
             Column(
                 modifier = Modifier
@@ -283,12 +292,12 @@ fun SettingsSheetContent(
                     ) {
                         UserProgressionCrest(
                             level = profile.level,
-                            isPaidTier = isPaid,
+                            hasCrucibleAccess = hasCrucible,
                             size = 48.dp
                         )
                         Column {
                             Text(
-                                text = "Mental Gladiators Tier",
+                                text = "Free-to-Play • ${profile.credits} Credits",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary
                             )
@@ -298,8 +307,8 @@ fun SettingsSheetContent(
                                 color = if (profile.isInvictus) CrimsonAccent else TextSecondary
                             )
                             Text(
-                                text = billing.formattedPrice?.let { "$it / month • Google Play" }
-                                    ?: "Google Play Subscription",
+                                text = profile.currentOrder?.let { "Order: ${it.name}" }
+                                    ?: "No Philosophical Order joined yet",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextMuted
                             )
@@ -308,26 +317,26 @@ fun SettingsSheetContent(
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (isPaid) CrimsonDim else ObsidianBg,
-                        border = BorderStroke(1.dp, if (isPaid) CrimsonAccent else ObsidianBorder)
+                        color = if (hasCrucible) CrimsonDim else ObsidianBg,
+                        border = BorderStroke(1.dp, if (hasCrucible) CrimsonAccent else ObsidianBorder)
                     ) {
                         Text(
                             text = stringResource(
-                                if (isPaid) R.string.billing_active_badge else R.string.billing_free_badge
+                                if (hasCrucible) R.string.billing_active_badge else R.string.billing_free_badge
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (isPaid) CrimsonAccent else TextSecondary,
+                            color = if (hasCrucible) CrimsonAccent else TextSecondary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
 
                 Text(
-                    text = if (isPaid) {
-                        "Mental Gladiators active via Google Play. Badge of Honor (★), VIP room access, custom axiom publishing, and 2x XP boost enabled."
+                    text = if (hasCrucible) {
+                        "The Crucible is permanently unlocked via Google Play. All Chambers, Axiom Board publishing, and Invictus ranks are open."
                     } else {
-                        "Failed Auxiliary tier (Free). Subscribe to Mental Gladiators via Google Play to unlock VIP chambers, custom axioms, and 2x XP."
+                        "Cynical Sage, Random Battles, Market, and Orders are Free to Play. Unlock The Crucible once for ${billing.displayPrice} via Google Play (no subscriptions)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
@@ -346,17 +355,17 @@ fun SettingsSheetContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isPaid) {
+                    if (hasCrucible) {
                         OutlinedButton(
-                            onClick = onManageSubscription,
+                            onClick = onOpenMarket,
                             border = BorderStroke(1.dp, CrimsonAccent),
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
-                                .testTag("manage_subscription_button")
+                                .testTag("settings_open_market_button")
                         ) {
                             Text(
-                                text = stringResource(R.string.billing_manage_cta),
+                                text = "Open Market & Orders",
                                 color = CrimsonAccent,
                                 style = MaterialTheme.typography.labelMedium
                             )
@@ -375,7 +384,7 @@ fun SettingsSheetContent(
                         }
                     } else {
                         Button(
-                            onClick = onSubscribeMentalGladiators,
+                            onClick = onUnlockCruciblePlay,
                             enabled = !billing.isPurchasePending,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = CrimsonAccent,
@@ -384,16 +393,14 @@ fun SettingsSheetContent(
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
-                                .testTag("subscribe_mental_gladiators_button")
+                                .testTag("unlock_crucible_settings_button")
                         ) {
                             Text(
-                                text = stringResource(
-                                    if (billing.isPurchasePending) {
-                                        R.string.billing_pending_label
-                                    } else {
-                                        R.string.billing_subscribe_cta
-                                    }
-                                ),
+                                text = if (billing.isPurchasePending) {
+                                    stringResource(R.string.billing_pending_label)
+                                } else {
+                                    "Unlock Crucible • ${billing.displayPrice}"
+                                },
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.labelMedium
                             )
@@ -610,10 +617,12 @@ fun SettingsSheetContent(
                     )
                     TextButton(
                         onClick = onTestVoice,
-                        modifier = Modifier.testTag("test_voice_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("test_voice_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.VolumeUp,
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = null,
                             tint = CobaltJudo,
                             modifier = Modifier.size(18.dp)
@@ -651,8 +660,122 @@ fun SettingsSheetContent(
 
                 HorizontalDivider(color = ObsidianBorder)
 
+                // Marmalade TTS Engine Status + Fallback Action
+                val voiceState = uiState.voiceState
+                Surface(
+                    color = ObsidianBg,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (voiceState.isUsingMarmalade) SageCalm.copy(alpha = 0.5f) else AmberFallacy.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.testTag("marmalade_engine_status_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (voiceState.isUsingMarmalade) {
+                                "Marmalade TTS Engine Active"
+                            } else if (voiceState.isMarmaladeInstalled) {
+                                "Marmalade Detected — Using System Fallback"
+                            } else {
+                                "Fallback: System TTS (Marmalade Not Installed)"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (voiceState.isUsingMarmalade) SageCalm else AmberFallacy
+                        )
+                        Text(
+                            text = if (voiceState.isUsingMarmalade) {
+                                "Routing speech directly through app.marmalade.tts for Kitten Nano, Kokoro TTS, and Pocket TTS synthesis."
+                            } else {
+                                "Install or enable Marmalade TTS in Android Text-to-Speech settings to unlock Kitten Nano, Kokoro TTS, and Pocket TTS models."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onOpenTtsSettings,
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("open_tts_settings_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_open_tts),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary
+                                )
+                            }
+                            TextButton(
+                                onClick = onRefreshVoiceEngine,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("refresh_tts_engine_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_refresh_tts),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CobaltJudo
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Text(
-                    text = "Persona Voices (Male / Female & Accents)",
+                    text = "Marmalade Voice Model",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CobaltJudo
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MarmaladeModelFamily.entries.forEach { family ->
+                        val selected = uiState.marmaladeModelFamily == family
+                        Surface(
+                            onClick = { onMarmaladeModelSelected(family) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) CobaltJudo.copy(alpha = 0.16f) else ObsidianBg,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) CobaltJudo else ObsidianBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("marmalade_model_${family.name.lowercase()}")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = family.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) CobaltJudo else TextPrimary
+                                )
+                                Text(
+                                    text = family.description,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = ObsidianBorder)
+
+                Text(
+                    text = "Persona Voices (Marmalade Model & Accent)",
                     style = MaterialTheme.typography.labelMedium,
                     color = CobaltJudo
                 )
@@ -706,12 +829,16 @@ fun SettingsSheetContent(
                 if (uiState.voiceState.availableVoices.isNotEmpty()) {
                     HorizontalDivider(color = ObsidianBorder)
                     Text(
-                        text = "Installed Device Voice Override",
+                        text = if (uiState.voiceState.isUsingMarmalade) {
+                            "Marmalade Installed Voice Override"
+                        } else {
+                            "Installed Engine Voice Override"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = TextSecondary
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        uiState.voiceState.availableVoices.take(4).forEach { voice ->
+                        uiState.voiceState.availableVoices.take(6).forEach { voice ->
                             val selected = uiState.preferredVoiceName == voice.name
                             Row(
                                 modifier = Modifier
@@ -745,7 +872,7 @@ fun SettingsSheetContent(
             }
         }
 
-        // Arena Rules Policy Note & Thread Reset
+        // Sage Rules Policy Note & Thread Reset
         Row(
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -758,7 +885,7 @@ fun SettingsSheetContent(
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = "Arena Rules hold elevated levels for at least 2 consecutive turns unless you make a genuine concession or pivot. Level 10 triggers a 20-minute Arena Exile.",
+                text = "Sage's Rules hold elevated levels for at least 2 consecutive turns unless you make a genuine concession or pivot. Level 10 triggers a 20-minute Sage Exile.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
             )
