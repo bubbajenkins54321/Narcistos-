@@ -53,9 +53,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.Psychology
@@ -64,14 +69,20 @@ import androidx.compose.material.icons.filled.SportsKabaddi
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -79,9 +90,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.example.data.ai.PhilosophicalArchetype
+import com.example.data.local.DebateSessionEntity
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -110,6 +130,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.ai.DialProfiles
 import com.example.data.ai.NarcistosMode
+import com.example.data.ai.VoicePresets
 import com.example.data.colosseum.MainNavigationTab
 import com.example.ui.colosseum.ColosseumDuelScreen
 import com.example.ui.colosseum.ColosseumScreen
@@ -161,12 +182,20 @@ fun ChatScreen(viewModel: SparringViewModel) {
         }
     }
 
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
+    BackHandler(enabled = drawerState.isOpen) {
+        coroutineScope.launch { drawerState.close() }
+    }
+
     var inputText by rememberSaveable { mutableStateOf("") }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var showArenaRulesModal by rememberSaveable { mutableStateOf(false) }
     var showAgeGateDialog by rememberSaveable { mutableStateOf(false) }
     var showBattleSetupDialog by rememberSaveable { mutableStateOf(false) }
     var showMarketAndOrdersModal by rememberSaveable { mutableStateOf(false) }
+    var showVoicePickerDialog by rememberSaveable { mutableStateOf(false) }
+    var showPrivacyInfoDialog by rememberSaveable { mutableStateOf(false) }
     var micPermissionError by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingVoiceAction by rememberSaveable { mutableStateOf(PendingVoiceAction.NONE) }
 
@@ -281,135 +310,170 @@ fun ChatScreen(viewModel: SparringViewModel) {
                 onDismissNotice = viewModel::dismissAxiomNotice
             )
         } else {
-            Scaffold(
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                topBar = {
-                    NarcistosTopBar(
-                        uiState = uiState,
-                        onSelectMainTab = viewModel::selectMainTab,
-                        onModeSelected = viewModel::setMode,
-                        onToggleUnfiltered = handleUnfilteredToggle,
-                        onOpenBattleSetup = { showBattleSetupDialog = true },
-                        onOpenMarket = { showMarketAndOrdersModal = true },
-                        onOpenArenaRules = { showArenaRulesModal = true },
-                        onOpenSettings = { showSettingsSheet = true },
-                        onInterrupt = handleInterruptClick
-                    )
-                },
-                bottomBar = {
-                    if (!uiState.isLockedOut) {
-                        ChatInputDock(
-                            inputText = inputText,
-                            onInputChange = { inputText = it },
-                            isEvaluating = uiState.aiTurnState is AiTurnState.Evaluating,
-                            isListening = uiState.voiceState.isListening,
-                            isSynthesizingVoice = uiState.voiceState.isSynthesizingVoice,
-                            isSpeaking = uiState.voiceState.isSpeaking,
-                            isLiveConversationActive = uiState.isLiveConversationActive,
-                            isUsingMarmalade = uiState.voiceState.isUsingMarmalade,
-                            activeEngineLabel = uiState.voiceState.activeEngineLabel,
-                            partialTranscript = uiState.voiceState.partialTranscript,
-                            onSend = {
-                                if (inputText.isNotBlank()) {
-                                    viewModel.sendMessage(inputText)
-                                    inputText = ""
-                                }
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = !uiState.isLockedOut,
+                drawerContent = {
+                    ModalDrawerSheet(
+                        drawerContainerColor = ObsidianSurface,
+                        drawerContentColor = TextPrimary,
+                        modifier = Modifier.widthIn(max = 330.dp)
+                    ) {
+                        DebateHistoryDrawerContent(
+                            sessions = uiState.sessions,
+                            activeSessionId = uiState.messages.firstOrNull()?.sessionId,
+                            onNewSession = {
+                                coroutineScope.launch { drawerState.close() }
+                                viewModel.startNewDebateSession()
                             },
-                            onMicTap = handleMicClick,
-                            onToggleLiveConversation = handleLiveToggleClick,
-                            onInterrupt = handleInterruptClick
+                            onSelectSession = { sessionId ->
+                                coroutineScope.launch { drawerState.close() }
+                                viewModel.switchSession(sessionId)
+                            },
+                            onDeleteSession = { sessionId ->
+                                viewModel.deleteSession(sessionId)
+                            },
+                            onCloseDrawer = {
+                                coroutineScope.launch { drawerState.close() }
+                            }
                         )
                     }
                 }
-            ) { innerPadding ->
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    val isWideLayout = maxWidth >= 900.dp
-
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center
+            ) {
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        NarcistosTopBar(
+                            uiState = uiState,
+                            onSelectMainTab = viewModel::selectMainTab,
+                            onModeSelected = viewModel::setMode,
+                            onToggleUnfiltered = handleUnfilteredToggle,
+                            onOpenBattleSetup = { showBattleSetupDialog = true },
+                            onOpenMarket = { showMarketAndOrdersModal = true },
+                            onOpenVoicePicker = { showVoicePickerDialog = true },
+                            onOpenArenaRules = { showArenaRulesModal = true },
+                            onOpenSettings = { showSettingsSheet = true },
+                            onInterrupt = handleInterruptClick,
+                            onOpenHistorySidebar = {
+                                coroutineScope.launch { drawerState.open() }
+                            },
+                            onArchetypeSelected = viewModel::setPhilosophicalArchetype
+                        )
+                    },
+                    bottomBar = {
+                        if (!uiState.isLockedOut) {
+                            ChatInputDock(
+                                inputText = inputText,
+                                onInputChange = { inputText = it },
+                                isEvaluating = uiState.aiTurnState is AiTurnState.Evaluating,
+                                isListening = uiState.voiceState.isListening,
+                                isSynthesizingVoice = uiState.voiceState.isSynthesizingVoice,
+                                isSpeaking = uiState.voiceState.isSpeaking,
+                                isLiveConversationActive = uiState.isLiveConversationActive,
+                                activeEngineLabel = uiState.voiceState.activeEngineLabel,
+                                partialTranscript = uiState.voiceState.partialTranscript,
+                                onSend = {
+                                    if (inputText.isNotBlank()) {
+                                        viewModel.sendMessage(inputText)
+                                        inputText = ""
+                                    }
+                                },
+                                onMicTap = handleMicClick,
+                                onToggleLiveConversation = handleLiveToggleClick,
+                                onInterrupt = handleInterruptClick
+                            )
+                        }
+                    }
+                ) { innerPadding ->
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .widthIn(max = 840.dp)
-                                .fillMaxHeight(),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        val isWideLayout = maxWidth >= 900.dp
+
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center
                         ) {
-                            if (!isWideLayout) {
-                                ArenaRulesBanner(
-                                    health = uiState.behavioralHealth,
-                                    onOpenRulesModal = { showArenaRulesModal = true },
-                                    modifier = Modifier
-                                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                                        .widthIn(max = 840.dp)
-                                )
-                            }
-
-                            val activeVoiceError = micPermissionError ?: uiState.voiceState.voiceError
-                            AnimatedVisibility(visible = activeVoiceError != null) {
-                                activeVoiceError?.let { err ->
-                                    InlineErrorBanner(
-                                        message = err,
-                                        onRetry = null,
-                                        onDismiss = {
-                                            micPermissionError = null
-                                            viewModel.clearVoiceError()
-                                        }
-                                    )
-                                }
-                            }
-
-                            val turnError = uiState.aiTurnState as? AiTurnState.Error
-                            AnimatedVisibility(visible = turnError != null) {
-                                turnError?.let { err ->
-                                    InlineErrorBanner(
-                                        message = err.message,
-                                        onRetry = viewModel::retryLastFailedMessage,
-                                        onDismiss = viewModel::dismissError
-                                    )
-                                }
-                            }
-
-                            LazyColumn(
-                                state = listState,
+                            Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxWidth()
-                                    .widthIn(max = 840.dp),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    .widthIn(max = 840.dp)
+                                    .fillMaxHeight(),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                items(
-                                    items = uiState.messages,
-                                    key = { it.id }
-                                ) { message ->
-                                    MessageRow(message = message)
+                                if (!isWideLayout) {
+                                    ArenaRulesBanner(
+                                        health = uiState.behavioralHealth,
+                                        onOpenRulesModal = { showArenaRulesModal = true },
+                                        modifier = Modifier
+                                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                                            .widthIn(max = 840.dp)
+                                    )
                                 }
 
-                                if (uiState.aiTurnState is AiTurnState.Evaluating) {
-                                    item(key = "evaluating_indicator") {
-                                        EvaluatingIndicatorCard()
+                                val activeVoiceError = micPermissionError ?: uiState.voiceState.voiceError
+                                AnimatedVisibility(visible = activeVoiceError != null) {
+                                    activeVoiceError?.let { err ->
+                                        InlineErrorBanner(
+                                            message = err,
+                                            onRetry = null,
+                                            onDismiss = {
+                                                micPermissionError = null
+                                                viewModel.clearVoiceError()
+                                            }
+                                        )
+                                    }
+                                }
+
+                                val turnError = uiState.aiTurnState as? AiTurnState.Error
+                                AnimatedVisibility(visible = turnError != null) {
+                                    turnError?.let { err ->
+                                        InlineErrorBanner(
+                                            message = err.message,
+                                            onRetry = viewModel::retryLastFailedMessage,
+                                            onDismiss = viewModel::dismissError
+                                        )
+                                    }
+                                }
+
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .widthIn(max = 840.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    items(
+                                        items = uiState.messages,
+                                        key = { it.id }
+                                    ) { message ->
+                                        MessageRow(message = message)
+                                    }
+
+                                    if (uiState.aiTurnState is AiTurnState.Evaluating) {
+                                        item(key = "evaluating_indicator") {
+                                            EvaluatingIndicatorCard()
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        if (isWideLayout) {
-                            TacticalSidePane(
-                                uiState = uiState,
-                                onOpenSettings = { showSettingsSheet = true },
-                                onOpenRulesModal = { showArenaRulesModal = true },
-                                modifier = Modifier
-                                    .width(300.dp)
-                                    .fillMaxHeight()
-                                    .padding(end = 16.dp, top = 16.dp, bottom = 16.dp)
-                            )
+                            if (isWideLayout) {
+                                TacticalSidePane(
+                                    uiState = uiState,
+                                    onOpenSettings = { showSettingsSheet = true },
+                                    onOpenRulesModal = { showArenaRulesModal = true },
+                                    modifier = Modifier
+                                        .width(300.dp)
+                                        .fillMaxHeight()
+                                        .padding(end = 16.dp, top = 16.dp, bottom = 16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -455,7 +519,7 @@ fun ChatScreen(viewModel: SparringViewModel) {
                     onDialChange = viewModel::setPersonalityDial,
                     onRequestToggleUnfiltered = handleUnfilteredToggle,
                     onAutoSpeakToggle = viewModel::setAutoSpeakEnabled,
-                    onMarmaladeModelSelected = viewModel::setMarmaladeModelFamily,
+                    onVoiceEngineModeSelected = viewModel::setVoiceEngineMode,
                     onVoicePresetSelected = viewModel::setVoicePreset,
                     onVoiceSelected = viewModel::setPreferredVoiceName,
                     onTestVoice = viewModel::testVoiceSample,
@@ -471,7 +535,24 @@ fun ChatScreen(viewModel: SparringViewModel) {
                         viewModel.resetSparringThread()
                         showSettingsSheet = false
                     },
-                    onClose = { showSettingsSheet = false }
+                    onClose = { showSettingsSheet = false },
+                    onArchetypeSelected = viewModel::setPhilosophicalArchetype,
+                    onPurchaseMonthlyPass = {
+                        context.findActivity()?.let { viewModel.purchaseMonthlyPass(it) }
+                    },
+                    onPurchaseCredits100 = {
+                        context.findActivity()?.let { viewModel.purchaseCredits100(it) }
+                    },
+                    onPurchaseCredits500 = {
+                        context.findActivity()?.let { viewModel.purchaseCredits500(it) }
+                    },
+                    onPurchaseCredits1500 = {
+                        context.findActivity()?.let { viewModel.purchaseCredits1500(it) }
+                    },
+                    onOpenPrivacyInfo = {
+                        showSettingsSheet = false
+                        showPrivacyInfoDialog = true
+                    }
                 )
             }
         }
@@ -502,7 +583,34 @@ fun ChatScreen(viewModel: SparringViewModel) {
                 onJoinOrder = viewModel::joinPhilosophicalOrder,
                 onLeaveOrder = viewModel::leavePhilosophicalOrder,
                 onDismissNotice = viewModel::dismissMarketNotice,
-                onDismiss = { showMarketAndOrdersModal = false }
+                onDismiss = { showMarketAndOrdersModal = false },
+                billingState = uiState.billingState,
+                isShieldArmed = uiState.isDialecticalShieldArmed,
+                isLensArmed = uiState.isSocraticLensArmed,
+                onUseDialecticalShield = viewModel::useDialecticalShield,
+                onUseSocraticLens = viewModel::useSocraticLens,
+                onPurchaseCredits100 = {
+                    context.findActivity()?.let { viewModel.purchaseCredits100(it) }
+                },
+                onPurchaseCredits500 = {
+                    context.findActivity()?.let { viewModel.purchaseCredits500(it) }
+                },
+                onPurchaseCredits1500 = {
+                    context.findActivity()?.let { viewModel.purchaseCredits1500(it) }
+                },
+                onPurchaseMonthlyPass = {
+                    context.findActivity()?.let { viewModel.purchaseMonthlyPass(it) }
+                }
+            )
+        }
+
+        if (showVoicePickerDialog) {
+            NeuralVoicesDialog(
+                uiState = uiState,
+                onVoicePresetSelected = viewModel::setVoicePreset,
+                onTestVoice = viewModel::testVoiceSample,
+                onOpenTtsSettings = { viewModel.openSystemTtsSettings(context) },
+                onDismiss = { showVoicePickerDialog = false }
             )
         }
 
@@ -510,6 +618,12 @@ fun ChatScreen(viewModel: SparringViewModel) {
             AgeVerificationDialog(
                 onVerifyBirthYear = viewModel::verifyBirthYearAndEnableUnfiltered,
                 onDismiss = { showAgeGateDialog = false }
+            )
+        }
+
+        if (showPrivacyInfoDialog) {
+            PrivacyAndPlayInfoDialog(
+                onDismiss = { showPrivacyInfoDialog = false }
             )
         }
     }
@@ -523,15 +637,19 @@ private fun NarcistosTopBar(
     onToggleUnfiltered: (Boolean) -> Unit,
     onOpenBattleSetup: () -> Unit,
     onOpenMarket: () -> Unit,
+    onOpenVoicePicker: () -> Unit,
     onOpenArenaRules: () -> Unit,
     onOpenSettings: () -> Unit,
-    onInterrupt: () -> Unit
+    onInterrupt: () -> Unit,
+    onOpenHistorySidebar: () -> Unit = {},
+    onArchetypeSelected: (PhilosophicalArchetype) -> Unit = {}
 ) {
     val dialProfile = DialProfiles.forLevel(uiState.personalityDial)
     val arenaTint = arenaAccentColor(uiState.arenaRulesLevel)
     val canInterrupt = uiState.aiTurnState is AiTurnState.Evaluating ||
         uiState.voiceState.isSpeaking ||
         uiState.voiceState.isSynthesizingVoice
+    var showArchetypeMenu by remember { mutableStateOf(false) }
 
     Surface(
         color = ObsidianSurface.copy(alpha = 0.96f),
@@ -545,10 +663,23 @@ private fun NarcistosTopBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                IconButton(
+                    onClick = onOpenHistorySidebar,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("history_sidebar_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Menu,
+                        contentDescription = "Open debate transcript history",
+                        tint = TextPrimary
+                    )
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -783,7 +914,7 @@ private fun NarcistosTopBar(
                 }
             }
 
-            // Quick Mode + Unfiltered Tone Strip
+            // Quick Archetype + Mode + Unfiltered Tone Strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -792,6 +923,67 @@ private fun NarcistosTopBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box {
+                    Surface(
+                        onClick = { showArchetypeMenu = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = CrimsonDim,
+                        border = BorderStroke(1.dp, CrimsonAccent.copy(alpha = 0.85f)),
+                        modifier = Modifier.testTag("archetype_selector")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Tone: ${uiState.philosophicalArchetype.shortLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CrimsonAccent
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.ArrowDropDown,
+                                contentDescription = "Switch philosophical archetype",
+                                tint = CrimsonAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showArchetypeMenu,
+                        onDismissRequest = { showArchetypeMenu = false },
+                        containerColor = ObsidianElevated
+                    ) {
+                        PhilosophicalArchetype.entries.forEach { archetype ->
+                            val isSelected = archetype == uiState.philosophicalArchetype
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = archetype.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) CrimsonAccent else TextPrimary
+                                        )
+                                        Text(
+                                            text = archetype.tagline,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    showArchetypeMenu = false
+                                    onArchetypeSelected(archetype)
+                                },
+                                modifier = Modifier.testTag("archetype_option_${archetype.id}")
+                            )
+                        }
+                    }
+                }
+
                 NarcistosMode.entries.forEach { mode ->
                     val selected = uiState.mode == mode
                     Surface(
@@ -834,6 +1026,34 @@ private fun NarcistosTopBar(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
+
+                val activeVoicePreset = VoicePresets.byId(uiState.preferredVoicePresetId)
+                Surface(
+                    onClick = onOpenVoicePicker,
+                    shape = RoundedCornerShape(12.dp),
+                    color = CobaltJudo.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, CobaltJudo.copy(alpha = 0.65f)),
+                    modifier = Modifier.testTag("quick_voice_picker_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.RecordVoiceOver,
+                            contentDescription = "Select Sherpa-ONNX Kokoro voice",
+                            tint = CobaltJudo,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Voice: ${activeVoicePreset.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CobaltJudo
+                        )
+                    }
+                }
             }
 
             AxiomBanner(
@@ -854,7 +1074,6 @@ fun ChatInputDock(
     isSynthesizingVoice: Boolean,
     isSpeaking: Boolean,
     isLiveConversationActive: Boolean,
-    isUsingMarmalade: Boolean,
     activeEngineLabel: String,
     partialTranscript: String,
     onSend: () -> Unit,
@@ -893,12 +1112,12 @@ fun ChatInputDock(
 
     val liveStatusText = when {
         isListening && partialTranscript.isNotBlank() -> "\"$partialTranscript\""
-        isListening -> "Listening… speak freely"
+        isListening -> "Listening on-device…"
         isEvaluating -> "Cynical Sage is thinking…"
         voiceActive -> "Speaking • $activeEngineLabel"
         isLiveConversationActive -> "Live hands-free active"
-        isUsingMarmalade -> "Marmalade TTS ready"
-        else -> activeEngineLabel
+        activeEngineLabel.isNotBlank() -> activeEngineLabel
+        else -> "Sherpa-ONNX Ready"
     }
 
     Surface(
@@ -1185,6 +1404,241 @@ private fun InlineErrorBanner(
                     contentDescription = stringResource(R.string.dismiss_label),
                     tint = TextSecondary
                 )
+            }
+        }
+    }
+}
+
+@Composable
+fun DebateHistoryDrawerContent(
+    sessions: List<DebateSessionEntity>,
+    activeSessionId: String?,
+    onNewSession: () -> Unit,
+    onSelectSession: (String) -> Unit,
+    onDeleteSession: (String) -> Unit,
+    onCloseDrawer: () -> Unit
+) {
+    val dateFormatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
+    var expandedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.History,
+                    contentDescription = null,
+                    tint = CrimsonAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "DEBATE ARCHIVES",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    color = TextPrimary
+                )
+            }
+            IconButton(
+                onClick = onCloseDrawer,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Close history drawer",
+                    tint = TextSecondary
+                )
+            }
+        }
+
+        Button(
+            onClick = onNewSession,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = CrimsonAccent,
+                contentColor = ObsidianBg
+            ),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("new_debate_session_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "New Sparring Bout",
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        HorizontalDivider(color = ObsidianBorder)
+
+        if (sessions.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No past bouts recorded yet.\nEvery argument and detected fallacy is saved here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(items = sessions, key = { it.id }) { session ->
+                    val isCurrent = session.isActive || session.id == activeSessionId
+                    val isExpanded = expandedSessionId == session.id
+                    val fallacies = session.parsedFallaciesSummary
+                    val archetype = PhilosophicalArchetype.fromName(session.archetype)
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isCurrent) CrimsonDim.copy(alpha = 0.5f) else ObsidianElevated,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isCurrent) CrimsonAccent else ObsidianBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                expandedSessionId = if (isExpanded) null else session.id
+                            }
+                            .testTag("session_card_${session.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = session.title.ifBlank { "Sparring Session" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isCurrent) CrimsonAccent else TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (session.fallacyCount > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = AmberFallacy.copy(alpha = 0.2f),
+                                        border = BorderStroke(1.dp, AmberFallacy.copy(alpha = 0.7f))
+                                    ) {
+                                        Text(
+                                            text = "${session.fallacyCount} Fallacies",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = AmberFallacy,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "${archetype.shortLabel} • ${session.messageCount} msgs • ${dateFormatter.format(Date(session.updatedAtMs))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+
+                            if (session.lastMessagePreview.isNotBlank()) {
+                                Text(
+                                    text = session.lastMessagePreview,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextMuted,
+                                    maxLines = if (isExpanded) 4 else 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (fallacies.isNotEmpty() && (isExpanded || isCurrent)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    fallacies.forEach { fallacy ->
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = ObsidianBg,
+                                            border = BorderStroke(1.dp, AmberFallacy.copy(alpha = 0.5f))
+                                        ) {
+                                            Text(
+                                                text = fallacy,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = AmberFallacy,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                TextButton(
+                                    onClick = { onSelectSession(session.id) },
+                                    modifier = Modifier.testTag("resume_session_${session.id}")
+                                ) {
+                                    Text(
+                                        text = if (isCurrent) "Active Bout" else "Load Transcript",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isCurrent) SageCalm else CobaltJudo
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { onDeleteSession(session.id) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("delete_session_${session.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = "Delete session",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

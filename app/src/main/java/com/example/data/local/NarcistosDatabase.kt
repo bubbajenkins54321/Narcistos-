@@ -6,8 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [MessageEntity::class, BoundaryStateEntity::class],
-    version = 1,
+    entities = [MessageEntity::class, BoundaryStateEntity::class, DebateSessionEntity::class],
+    version = 2,
     exportSchema = false
 )
 abstract class NarcistosDatabase : RoomDatabase() {
@@ -23,7 +23,7 @@ abstract class NarcistosDatabase : RoomDatabase() {
                     context.applicationContext,
                     NarcistosDatabase::class.java,
                     "narcistos.db"
-                ).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
             }
         }
     }

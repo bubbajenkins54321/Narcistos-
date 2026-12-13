@@ -1,14 +1,17 @@
 package com.example.data.local
 
 import android.os.SystemClock
-import com.example.data.ai.MarmaladeModelFamily
 import com.example.data.ai.NarcistosMode
+import com.example.data.ai.VoiceEngineMode
 import com.example.data.colosseum.MarketItem
 import com.example.data.colosseum.OrderEmblem
 import com.example.data.colosseum.PhilosophicalOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
+
+import com.example.data.ai.PhilosophicalArchetype
+import java.util.UUID
 
 class SparringRepository(
     private val dao: SparringDao,
@@ -26,6 +29,8 @@ class SparringRepository(
 
     val messages: Flow<List<MessageEntity>> = dao.observeMessages()
 
+    val sessions: Flow<List<DebateSessionEntity>> = dao.observeSessions()
+
     val boundaryState: Flow<BoundaryStateEntity> = dao.observeBoundaryState().map {
         it ?: BoundaryStateEntity()
     }
@@ -38,9 +43,25 @@ class SparringRepository(
         if (dao.getBoundaryState() == null) {
             dao.upsertBoundaryState(BoundaryStateEntity())
         }
-        if (dao.getMessageCount() == 0) {
+        val activeSession = dao.getActiveSession()
+        val sid = if (activeSession == null) {
+            val newSession = DebateSessionEntity(
+                id = UUID.randomUUID().toString(),
+                title = "Initial Sparring Bout",
+                archetype = "DIOGENES",
+                isActive = true,
+                lastMessagePreview = OPENING_CHALLENGE
+            )
+            dao.upsertSession(newSession)
+            newSession.id
+        } else {
+            activeSession.id
+        }
+
+        if (dao.getSessionMessages(sid).isEmpty()) {
             dao.insertMessage(
                 MessageEntity(
+                    sessionId = sid,
                     role = MessageRole.NARCISTOS.name,
                     content = OPENING_CHALLENGE,
                     judoTechnique = "Sage Opening"
@@ -49,13 +70,44 @@ class SparringRepository(
         }
     }
 
-    suspend fun appendUserMessage(text: String) {
+    suspend fun getActiveSessionId(): String {
+        val existing = dao.getActiveSession()
+        if (existing != null) return existing.id
+        val newSession = DebateSessionEntity(
+            id = UUID.randomUUID().toString(),
+            title = "Sparring Session",
+            archetype = "DIOGENES",
+            isActive = true
+        )
+        dao.upsertSession(newSession)
+        return newSession.id
+    }
+
+    suspend fun appendUserMessage(text: String, sessionId: String? = null) {
+        val sid = sessionId ?: getActiveSessionId()
         dao.insertMessage(
             MessageEntity(
+                sessionId = sid,
                 role = MessageRole.USER.name,
                 content = text
             )
         )
+        val session = dao.getSessionById(sid)
+        if (session != null) {
+            val title = if (session.messageCount <= 1 && (session.title.startsWith("Sparring Session") || session.title.startsWith("Initial"))) {
+                text.trim().take(38).ifBlank { "Sparring Session" }
+            } else {
+                session.title
+            }
+            dao.upsertSession(
+                session.copy(
+                    title = title,
+                    messageCount = session.messageCount + 1,
+                    lastMessagePreview = text.take(80),
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
     }
 
     suspend fun appendNarcistosMessage(
@@ -65,13 +117,16 @@ class SparringRepository(
         fallacies: List<String>,
         isRepetition: Boolean,
         isDefiniteRedirect: Boolean,
-        heldSticky: Boolean
+        heldSticky: Boolean,
+        sessionId: String? = null
     ) {
+        val sid = sessionId ?: getActiveSessionId()
         val jsonArray = JSONArray().apply {
             fallacies.forEach { put(it) }
         }
         dao.insertMessage(
             MessageEntity(
+                sessionId = sid,
                 role = MessageRole.NARCISTOS.name,
                 content = content,
                 judoTechnique = judoTechnique,
@@ -82,6 +137,24 @@ class SparringRepository(
                 heldSticky = heldSticky
             )
         )
+        val session = dao.getSessionById(sid)
+        if (session != null) {
+            val existingFallacies = session.parsedFallaciesSummary.toMutableSet()
+            existingFallacies.addAll(fallacies)
+            val updatedSummary = JSONArray().apply {
+                existingFallacies.take(50).forEach { put(it) }
+            }.toString()
+
+            dao.upsertSession(
+                session.copy(
+                    messageCount = session.messageCount + 1,
+                    fallacyCount = session.fallacyCount + fallacies.size,
+                    fallaciesSummaryJson = updatedSummary,
+                    lastMessagePreview = content.take(80),
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
     }
 
     suspend fun getCurrentBoundaryState(): BoundaryStateEntity {
@@ -119,6 +192,7 @@ class SparringRepository(
     suspend fun clearExpiredLockout() {
         val existing = getCurrentBoundaryState()
         if (existing.lockedUntilWallMs != null) {
+            val sid = getActiveSessionId()
             dao.upsertBoundaryState(
                 existing.copy(
                     arenaLevel = 3,
@@ -130,6 +204,7 @@ class SparringRepository(
             )
             dao.insertMessage(
                 MessageEntity(
+                    sessionId = sid,
                     role = MessageRole.NARCISTOS.name,
                     content = REENTRY_MESSAGE,
                     judoTechnique = "Stoic Reset"
@@ -138,21 +213,46 @@ class SparringRepository(
         }
     }
 
-    suspend fun resetSparringThread(): Boolean {
+    suspend fun resetSparringThread(archetype: PhilosophicalArchetype = PhilosophicalArchetype.DIOGENES): Boolean {
         val current = getCurrentBoundaryState()
         if (computeRemainingLockoutSeconds(current) > 0) {
             return false
         }
-        dao.clearMessages()
+        dao.deactivateAllSessions()
+        val newSessionId = UUID.randomUUID().toString()
+        val newSession = DebateSessionEntity(
+            id = newSessionId,
+            title = "New Bout • ${archetype.shortLabel}",
+            archetype = archetype.name,
+            messageCount = 1,
+            isActive = true,
+            lastMessagePreview = OPENING_CHALLENGE
+        )
+        dao.upsertSession(newSession)
         dao.upsertBoundaryState(BoundaryStateEntity())
         dao.insertMessage(
             MessageEntity(
+                sessionId = newSessionId,
                 role = MessageRole.NARCISTOS.name,
                 content = OPENING_CHALLENGE,
                 judoTechnique = "Sage Opening"
             )
         )
         return true
+    }
+
+    suspend fun switchSession(sessionId: String) {
+        val target = dao.getSessionById(sessionId) ?: return
+        dao.deactivateAllSessions()
+        dao.upsertSession(target.copy(isActive = true, updatedAtMs = System.currentTimeMillis()))
+    }
+
+    suspend fun deleteSession(sessionId: String) {
+        dao.deleteMessagesForSession(sessionId)
+        dao.deleteSession(sessionId)
+        if (dao.getActiveSession() == null) {
+            resetSparringThread()
+        }
     }
 
     fun computeRemainingLockoutSeconds(state: BoundaryStateEntity): Int {
@@ -174,6 +274,15 @@ class SparringRepository(
         return ((remainingMs + 999L) / 1000L).toInt()
     }
 
+    suspend fun setPhilosophicalArchetype(archetype: PhilosophicalArchetype) =
+        preferencesDataStore.setPhilosophicalArchetype(archetype)
+
+    suspend fun setPassSubscribed(subscribed: Boolean) =
+        preferencesDataStore.setPassSubscribed(subscribed)
+
+    suspend fun addCredits(amount: Int) =
+        preferencesDataStore.addCredits(amount)
+
     suspend fun setPersonalityDial(level: Int) = preferencesDataStore.setPersonalityDial(level)
 
     suspend fun setMode(mode: NarcistosMode) = preferencesDataStore.setMode(mode)
@@ -182,8 +291,7 @@ class SparringRepository(
 
     suspend fun setVoicePresetId(presetId: String) = preferencesDataStore.setVoicePresetId(presetId)
 
-    suspend fun setMarmaladeModelFamily(family: MarmaladeModelFamily) =
-        preferencesDataStore.setMarmaladeModelFamily(family)
+    suspend fun setVoiceEngineMode(mode: VoiceEngineMode) = preferencesDataStore.setVoiceEngineMode(mode)
 
     suspend fun setPreferredVoiceName(voiceName: String?) = preferencesDataStore.setPreferredVoiceName(voiceName)
 
@@ -229,6 +337,15 @@ class SparringRepository(
         updateBoundaryState(arenaLevel = loweredLevel, turnsAtLevel = 0, triggerLockout = false)
         return true
     }
+
+    suspend fun consumeDialecticalShield(): Boolean =
+        preferencesDataStore.consumeDialecticalShield()
+
+    suspend fun consumeXpBoostTurn(): Boolean =
+        preferencesDataStore.consumeXpBoostTurn()
+
+    suspend fun consumeInsightToken(): Boolean =
+        preferencesDataStore.consumeInsightToken()
 
     suspend fun foundPhilosophicalOrder(
         name: String,

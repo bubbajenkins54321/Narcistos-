@@ -9,10 +9,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.billing.BillingUiState
 import com.example.billing.ColosseumBillingManager
 import com.example.data.ai.ArenaBehavioralHealth
-import com.example.data.ai.MarmaladeModelFamily
 import com.example.data.ai.NarcistosAiClient
 import com.example.data.ai.NarcistosMode
+import com.example.data.ai.VoiceEngineMode
+import com.example.data.ai.PhilosophicalArchetype
 import com.example.data.ai.VoicePresets
+import com.example.data.local.DebateSessionEntity
 import com.example.data.ai.computeArenaBehavioralHealth
 import com.example.data.ai.evaluateArenaTransition
 import com.example.data.colosseum.AxiomSource
@@ -62,6 +64,9 @@ sealed interface AiTurnState {
 
 data class SparringUiState(
     val messages: List<MessageEntity> = emptyList(),
+    val sessions: List<DebateSessionEntity> = emptyList(),
+    val selectedSessionForReview: DebateSessionEntity? = null,
+    val philosophicalArchetype: PhilosophicalArchetype = PhilosophicalArchetype.DIOGENES,
     val arenaRulesLevel: Int = 1,
     val turnsAtLevel: Int = 0,
     val behavioralHealth: ArenaBehavioralHealth = ArenaBehavioralHealth(),
@@ -70,7 +75,7 @@ data class SparringUiState(
     val mode: NarcistosMode = NarcistosMode.ARENA_SPARRING,
     val autoSpeakEnabled: Boolean = true,
     val preferredVoicePresetId: String = VoicePresets.all.first().id,
-    val marmaladeModelFamily: MarmaladeModelFamily = MarmaladeModelFamily.AUTO,
+    val voiceEngineMode: VoiceEngineMode = VoiceEngineMode.SHERPA_PRIMARY,
     val preferredVoiceName: String? = null,
     val unfilteredLanguageEnabled: Boolean = false,
     val ageVerified18Plus: Boolean = false,
@@ -82,7 +87,9 @@ data class SparringUiState(
     val activeDuel: ColosseumDuelState? = null,
     val axiomNotice: String? = null,
     val marketNotice: String? = null,
-    val billingState: BillingUiState = BillingUiState()
+    val billingState: BillingUiState = BillingUiState(),
+    val isDialecticalShieldArmed: Boolean = false,
+    val isSocraticLensArmed: Boolean = false
 ) {
     val isLockedOut: Boolean
         get() = arenaRulesLevel >= 10 && lockoutRemainingSeconds > 0
@@ -102,6 +109,9 @@ class SparringViewModel(
     private val activeDuel = MutableStateFlow<ColosseumDuelState?>(null)
     private val axiomNotice = MutableStateFlow<String?>(null)
     private val marketNotice = MutableStateFlow<String?>(null)
+    private val selectedSessionForReview = MutableStateFlow<DebateSessionEntity?>(null)
+    private val isDialecticalShieldArmed = MutableStateFlow(false)
+    private val isSocraticLensArmed = MutableStateFlow(false)
 
     private var activeTurnJob: Job? = null
     private var liveAutoListenJob: Job? = null
@@ -123,7 +133,11 @@ class SparringViewModel(
             repository.colosseumProfile,
             axiomNotice,
             marketNotice,
-            billingFlow
+            billingFlow,
+            repository.sessions,
+            selectedSessionForReview,
+            isDialecticalShieldArmed,
+            isSocraticLensArmed
         )
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -140,6 +154,11 @@ class SparringViewModel(
         val notice = values[10] as? String
         val marketMsg = values[11] as? String
         val billing = values[12] as BillingUiState
+        @Suppress("UNCHECKED_CAST")
+        val sessions = values[13] as List<DebateSessionEntity>
+        val selectedSession = values[14] as? DebateSessionEntity
+        val shieldArmed = values[15] as Boolean
+        val lensArmed = values[16] as Boolean
 
         val behavioralHealth = computeArenaBehavioralHealth(
             messages = messages,
@@ -149,6 +168,9 @@ class SparringViewModel(
 
         SparringUiState(
             messages = messages,
+            sessions = sessions,
+            selectedSessionForReview = selectedSession,
+            philosophicalArchetype = prefs.philosophicalArchetype,
             arenaRulesLevel = boundary.arenaLevel,
             turnsAtLevel = boundary.turnsAtLevel,
             behavioralHealth = behavioralHealth,
@@ -157,7 +179,7 @@ class SparringViewModel(
             mode = prefs.mode,
             autoSpeakEnabled = prefs.autoSpeakEnabled,
             preferredVoicePresetId = prefs.preferredVoicePresetId,
-            marmaladeModelFamily = prefs.marmaladeModelFamily,
+            voiceEngineMode = prefs.voiceEngineMode,
             preferredVoiceName = prefs.preferredVoiceName,
             unfilteredLanguageEnabled = prefs.unfilteredLanguageEnabled,
             ageVerified18Plus = prefs.ageVerified18Plus,
@@ -169,7 +191,9 @@ class SparringViewModel(
             activeDuel = duel,
             axiomNotice = notice,
             marketNotice = marketMsg,
-            billingState = billing
+            billingState = billing,
+            isDialecticalShieldArmed = shieldArmed,
+            isSocraticLensArmed = lensArmed
         )
     }.stateIn(
         scope = viewModelScope,
@@ -309,13 +333,20 @@ class SparringViewModel(
                     turnsAtLevel = currentBoundary.turnsAtLevel,
                     personalityDial = prefs.personalityDial,
                     mode = prefs.mode,
-                    unfilteredLanguage = prefs.unfilteredLanguageEnabled
+                    unfilteredLanguage = prefs.unfilteredLanguageEnabled,
+                    archetype = prefs.philosophicalArchetype
                 )
+
+                val shieldBlocked = isDialecticalShieldArmed.value && result.arenaDelta > 0
+                val effectiveDelta = if (shieldBlocked) 0 else result.arenaDelta
+                if (shieldBlocked) {
+                    isDialecticalShieldArmed.value = false
+                }
 
                 val transition = evaluateArenaTransition(
                     currentLevel = currentBoundary.arenaLevel,
                     turnsAtLevel = currentBoundary.turnsAtLevel,
-                    arenaDelta = result.arenaDelta,
+                    arenaDelta = effectiveDelta,
                     definiteRedirect = result.definiteRedirect
                 )
 
@@ -331,7 +362,7 @@ class SparringViewModel(
 
                 repository.appendNarcistosMessage(
                     content = result.reply,
-                    judoTechnique = result.judoTechnique,
+                    judoTechnique = if (shieldBlocked) "${result.judoTechnique} • Shielded" else result.judoTechnique,
                     steelman = result.steelman,
                     fallacies = result.detectedFallacies,
                     isRepetition = result.isRepetition,
@@ -357,7 +388,7 @@ class SparringViewModel(
                         text = result.reply,
                         presetId = prefs.preferredVoicePresetId,
                         preferredVoiceName = prefs.preferredVoiceName,
-                        modelFamily = prefs.marmaladeModelFamily,
+                        voiceEngineMode = prefs.voiceEngineMode,
                         mode = prefs.mode
                     )
                 } else if (isLiveConversationActive.value && !transition.triggerLockout) {
@@ -414,7 +445,7 @@ class SparringViewModel(
         isLiveConversationActive.value = false
         liveAutoListenJob?.cancel()
         liveAutoListenJob = null
-        voiceEngine.stopListening()
+        voiceEngine.cancelListening()
         voiceEngine.bargeIn()
     }
 
@@ -485,23 +516,23 @@ class SparringViewModel(
                     text = "Voice preset adjusted to ${preset.label}. Clarity of thought is paramount.",
                     presetId = presetId,
                     preferredVoiceName = null,
-                    modelFamily = prefs.marmaladeModelFamily,
+                    voiceEngineMode = prefs.voiceEngineMode,
                     mode = prefs.mode
                 )
             }
         }
     }
 
-    fun setMarmaladeModelFamily(family: MarmaladeModelFamily) {
+    fun setVoiceEngineMode(engineMode: VoiceEngineMode) {
         viewModelScope.launch {
-            repository.setMarmaladeModelFamily(family)
+            repository.setVoiceEngineMode(engineMode)
             val prefs = repository.preferences.first()
             if (prefs.autoSpeakEnabled) {
                 voiceEngine.speak(
-                    text = "Marmalade model preference set to ${family.displayName}.",
+                    text = "Voice synthesis routed to ${engineMode.displayName}.",
                     presetId = prefs.preferredVoicePresetId,
-                    preferredVoiceName = null,
-                    modelFamily = family,
+                    preferredVoiceName = prefs.preferredVoiceName,
+                    voiceEngineMode = engineMode,
                     mode = prefs.mode
                 )
             }
@@ -514,10 +545,10 @@ class SparringViewModel(
             val prefs = repository.preferences.first()
             if (!voiceName.isNullOrBlank() && prefs.autoSpeakEnabled) {
                 voiceEngine.speak(
-                    text = "Marmalade voice override selected.",
+                    text = "System voice override selected.",
                     presetId = prefs.preferredVoicePresetId,
                     preferredVoiceName = voiceName,
-                    modelFamily = prefs.marmaladeModelFamily,
+                    voiceEngineMode = prefs.voiceEngineMode,
                     mode = prefs.mode
                 )
             }
@@ -575,10 +606,10 @@ class SparringViewModel(
             val prefs = repository.preferences.first()
             val preset = VoicePresets.byId(prefs.preferredVoicePresetId)
             voiceEngine.speak(
-                text = "This is Cynical Sage speaking through Marmalade voice synthesis. Sharp, stoic, and unimpressed by dogma.",
+                text = "This is Cynical Sage speaking with ${preset.label}. Sharp, stoic, and unimpressed by dogma.",
                 presetId = preset.id,
                 preferredVoiceName = prefs.preferredVoiceName,
-                modelFamily = prefs.marmaladeModelFamily,
+                voiceEngineMode = prefs.voiceEngineMode,
                 mode = prefs.mode,
                 isExplicitTest = true
             )
@@ -615,9 +646,57 @@ class SparringViewModel(
         activeTurnJob?.cancel()
         activeTurnJob = null
         viewModelScope.launch {
-            repository.resetSparringThread()
+            val archetype = uiState.value.philosophicalArchetype
+            repository.resetSparringThread(archetype)
             aiTurnState.value = AiTurnState.Idle
+            selectedSessionForReview.value = null
         }
+    }
+
+    fun setPhilosophicalArchetype(archetype: PhilosophicalArchetype) {
+        viewModelScope.launch {
+            repository.setPhilosophicalArchetype(archetype)
+        }
+    }
+
+    fun startNewDebateSession() {
+        resetSparringThread()
+    }
+
+    fun selectSessionForReview(session: DebateSessionEntity?) {
+        selectedSessionForReview.value = session
+    }
+
+    fun switchSession(sessionId: String) {
+        viewModelScope.launch {
+            repository.switchSession(sessionId)
+            selectedSessionForReview.value = null
+        }
+    }
+
+    fun deleteSession(sessionId: String) {
+        viewModelScope.launch {
+            repository.deleteSession(sessionId)
+            if (selectedSessionForReview.value?.id == sessionId) {
+                selectedSessionForReview.value = null
+            }
+        }
+    }
+
+    fun purchaseMonthlyPass(activity: Activity) {
+        billingManager?.launchMonthlyPassPurchase(activity)
+    }
+
+    fun purchaseCredits100(activity: Activity) {
+        billingManager?.launchCredits100Purchase(activity)
+    }
+
+    fun purchaseCredits500(activity: Activity) {
+        billingManager?.launchCredits500Purchase(activity)
+    }
+
+    fun purchaseCredits1500(activity: Activity) {
+        billingManager?.launchCredits1500Purchase(activity)
     }
 
     fun selectMainTab(tab: MainNavigationTab) {
@@ -804,12 +883,20 @@ class SparringViewModel(
                     userArgument = trimmed
                 )
 
+                val lensBoost = if (isSocraticLensArmed.value) {
+                    isSocraticLensArmed.value = false
+                    2
+                } else {
+                    0
+                }
+                val boostedUserScoreDelta = (evaluation.userScoreDelta + lensBoost).coerceAtMost(10)
+
                 val userTurn = DuelTurn(
                     turnNumber = round,
                     speakerName = profile.username,
                     isUser = true,
                     argumentText = trimmed,
-                    scoreDelta = evaluation.userScoreDelta
+                    scoreDelta = boostedUserScoreDelta
                 )
 
                 val oppTurn = DuelTurn(
@@ -817,12 +904,12 @@ class SparringViewModel(
                     speakerName = duel.opponentName,
                     isUser = false,
                     argumentText = evaluation.rebuttal,
-                    judoFeedback = evaluation.judoFeedback,
+                    judoFeedback = if (lensBoost > 0) "${evaluation.judoFeedback} • Lens +2" else evaluation.judoFeedback,
                     scoreDelta = evaluation.opponentScoreDelta
                 )
 
                 val newTurns = duel.turns + userTurn + oppTurn
-                val totalUser = duel.userScore + evaluation.userScoreDelta
+                val totalUser = duel.userScore + boostedUserScoreDelta
                 val totalOpp = duel.opponentScore + evaluation.opponentScoreDelta
                 val isFinal = round >= duel.maxRounds
                 val userWon = totalUser >= totalOpp
@@ -830,14 +917,22 @@ class SparringViewModel(
                 var earnedXp = 0
                 var earnedCredits = 0
                 if (isFinal) {
-                    earnedXp = if (userWon) {
+                    val baseXp = if (userWon) {
                         if (profile.hasCrucibleAccess && !duel.isRandomBattle) 220 else 160
                     } else {
                         60
                     }
+                    val hasXpBoost = profile.xpBoostTurns > 0 && repository.consumeXpBoostTurn()
+                    earnedXp = if (hasXpBoost) (baseXp * 1.5f).toInt() else baseXp
+
                     val baseCredits = if (userWon) BATTLE_WIN_CREDITS else BATTLE_LOSS_CREDITS
+                    val passAdjustedCredits = if (userWon && profile.isSubscribed) {
+                        (baseCredits * profile.passCreditBonusMultiplier).toInt()
+                    } else {
+                        baseCredits
+                    }
                     val hasDoubleToken = userWon && profile.doubleCreditsTokens > 0
-                    earnedCredits = if (hasDoubleToken) baseCredits * 2 else baseCredits
+                    earnedCredits = if (hasDoubleToken) passAdjustedCredits * 2 else passAdjustedCredits
                     repository.recordDuelOutcome(
                         userWon = userWon,
                         earnedXp = earnedXp,
@@ -923,16 +1018,50 @@ class SparringViewModel(
         }
     }
 
+    fun useDialecticalShield() {
+        if (isDialecticalShieldArmed.value) {
+            marketNotice.value = "Dialectical Shield is already armed for your next sparring strike."
+            return
+        }
+        viewModelScope.launch {
+            val consumed = repository.consumeDialecticalShield()
+            if (consumed) {
+                isDialecticalShieldArmed.value = true
+                marketNotice.value = "Dialectical Shield armed! Your next Sage Rules penalty will be blocked."
+            } else {
+                marketNotice.value = "No Dialectical Shields left. Acquire one in the Market."
+            }
+        }
+    }
+
+    fun useSocraticLens() {
+        if (isSocraticLensArmed.value) {
+            marketNotice.value = "Socratic Lens is already armed for your next Crucible duel turn."
+            return
+        }
+        viewModelScope.launch {
+            val consumed = repository.consumeInsightToken()
+            if (consumed) {
+                isSocraticLensArmed.value = true
+                marketNotice.value = "Socratic Lens armed! +2 score bonus on your next Crucible duel turn."
+            } else {
+                marketNotice.value = "No Socratic Lenses left. Acquire one in the Market."
+            }
+        }
+    }
+
     fun foundPhilosophicalOrder(name: String, motto: String, emblem: OrderEmblem) {
         viewModelScope.launch {
-            val founder = repository.colosseumProfile.first().username
+            val profile = repository.colosseumProfile.first()
+            val founder = profile.username
+            val cost = profile.effectiveFoundOrderCost
             when (repository.foundPhilosophicalOrder(name, motto, emblem, founder)) {
                 OrderActionStatus.SUCCESS -> {
                     marketNotice.value = "Founded Order '$name'!"
                 }
                 OrderActionStatus.INSUFFICIENT_CREDITS -> {
                     marketNotice.value =
-                        "Founding an Order requires ${DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS} Credits. Win Battles to build your treasury!"
+                        "Founding an Order requires $cost Credits. Win Battles to build your treasury!"
                 }
                 OrderActionStatus.INVALID_INPUT -> {
                     marketNotice.value = "Enter an Order name (3+ chars) and creed motto (4+ chars)."
@@ -998,7 +1127,16 @@ class SparringViewModel(
                     val repo = SparringRepository(db.sparringDao(), prefs)
                     val aiClient = NarcistosAiClient()
                     val voiceEngine = NarcistosVoiceEngine(appContext)
-                    val billingManager = ColosseumBillingManager(appContext)
+                    val coroutineScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+                    val billingManager = ColosseumBillingManager(
+                        context = appContext,
+                        onCreditsPurchased = { amount ->
+                            coroutineScope.launch { repo.addCredits(amount) }
+                        },
+                        onSubscriptionUpdated = { isSub ->
+                            coroutineScope.launch { repo.setPassSubscribed(isSub) }
+                        }
+                    )
                     return SparringViewModel(repo, aiClient, voiceEngine, billingManager) as T
                 }
             }

@@ -7,8 +7,44 @@ data class NarcistosTurnResult(
     val isRepetition: Boolean,
     val judoTechnique: String,
     val steelman: String?,
-    val reply: String
+    val reply: String,
+    val gatewayProvider: String? = null
 )
+
+enum class PhilosophicalArchetype(
+    val id: String,
+    val title: String,
+    val shortLabel: String,
+    val tagline: String,
+    val promptDirective: String
+) {
+    DIOGENES(
+        id = "diogenes",
+        title = "Diogenes of Sinope",
+        shortLabel = "Diogenes",
+        tagline = "Cynical & Provocative",
+        promptDirective = "Embody DIOGENES OF SINOPE: The dog-philosopher of Athens. Cynical, provocative, biting, unvarnished street wit. Mock pompous social conventions, expose hypocrisies with direct shock value, hold an unsparing lantern to intellectual fraud, and dismantle pretensions with street-level satire."
+    ),
+    MARCUS_AURELIUS(
+        id = "marcus_aurelius",
+        title = "Marcus Aurelius",
+        shortLabel = "Marcus",
+        tagline = "Stoic & Measured",
+        promptDirective = "Embody MARCUS AURELIUS: The Stoic Roman Emperor. Measured, introspective, unflinchingly disciplined, commanding. Focus on self-command, cosmic perspective, separating what is within our control from what is external, and demanding rational composure without self-pity."
+    ),
+    NIETZSCHE(
+        id = "nietzsche",
+        title = "Friedrich Nietzsche",
+        shortLabel = "Nietzsche",
+        tagline = "Uncompromising & Intense",
+        promptDirective = "Embody FRIEDRICH NIETZSCHE: The philosophical iconoclast with a hammer. Uncompromising, intense, aphoristic, psychologically ruthless. Dissect herd conformism, intellectual cowardice, and resentment. Demand strength, will to truth, and relentless self-overcoming."
+    );
+
+    companion object {
+        fun fromName(name: String?): PhilosophicalArchetype =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) || it.id.equals(name, ignoreCase = true) } ?: DIOGENES
+    }
+}
 
 data class DuelTurnEvaluation(
     val userScoreDelta: Int,
@@ -49,36 +85,33 @@ enum class VoiceGender {
     FEMALE
 }
 
-enum class MarmaladeModelFamily(
+enum class VoiceEngineMode(
     val displayName: String,
-    val badgeLabel: String,
     val description: String
 ) {
-    AUTO(
-        displayName = "Auto Match",
-        badgeLabel = "Auto",
-        description = "Matches each persona across Kitten Nano, Kokoro TTS, and Pocket TTS."
+    SHERPA_PRIMARY(
+        displayName = "Sherpa-ONNX (Primary)",
+        description = "Runs on-device Kokoro INT8 voices and streaming Zipformer STT, with System fallback."
     ),
-    KITTEN_NANO(
-        displayName = "Kitten Nano",
-        badgeLabel = "Kitten Nano",
-        description = "Ultra-lightweight offline Marmalade English synthesis."
-    ),
-    KOKORO_TTS(
-        displayName = "Kokoro TTS",
-        badgeLabel = "Kokoro TTS",
-        description = "High-clarity multilingual Marmalade neural voice models."
-    ),
-    POCKET_TTS(
-        displayName = "Pocket TTS",
-        badgeLabel = "Pocket TTS",
-        description = "Kyutai Labs expressive conversational Marmalade voice models."
+    SYSTEM_TTS(
+        displayName = "Android System TTS",
+        description = "Routes speech output directly through Android built-in System Voices."
     );
 
     companion object {
-        fun fromName(name: String?): MarmaladeModelFamily =
-            entries.firstOrNull { it.name == name } ?: AUTO
+        fun fromName(name: String?): VoiceEngineMode = when (name) {
+            SYSTEM_TTS.name, "MARMALADE_OR_SYSTEM" -> SYSTEM_TTS
+            SHERPA_PRIMARY.name, "AUTO_EMBEDDED_FIRST" -> SHERPA_PRIMARY
+            else -> SHERPA_PRIMARY
+        }
     }
+}
+
+enum class EmbeddedTtsStatus {
+    UNINITIALIZED,
+    PREPARING,
+    READY,
+    FAILED_FALLBACK
 }
 
 data class VoicePreset(
@@ -87,112 +120,139 @@ data class VoicePreset(
     val gender: VoiceGender,
     val accentCode: String,
     val accentLabel: String,
-    val marmaladeModel: MarmaladeModelFamily,
-    val marmaladeVoiceHint: String,
+    val kokoroSpeakerId: Int,
+    val speakerHint: String,
     val voiceCharacteristic: String,
     val bcp47Locale: String,
-    val styleDirection: String
+    val styleDirection: String,
+    val basePitch: Float = 1.0f,
+    val baseSpeechRate: Float = 1.0f
 )
 
 object VoicePresets {
     val all: List<VoicePreset> = listOf(
+        // 4 Male Kokoro INT8 Voices (2 British, 2 American)
         VoicePreset(
             id = "gb_male",
-            label = "Marcus • British Male",
+            label = "Marcus • British",
             gender = VoiceGender.MALE,
             accentCode = "GB",
             accentLabel = "British",
-            marmaladeModel = MarmaladeModelFamily.KOKORO_TTS,
-            marmaladeVoiceHint = "bm_george",
-            voiceCharacteristic = "Kokoro TTS • Calm & Dry",
+            kokoroSpeakerId = 9, // bm_george
+            speakerHint = "bm_george",
+            voiceCharacteristic = "Kokoro bm_george • Dry Oxford Baritone",
             bcp47Locale = "en-GB",
-            styleDirection = "Natural British English accent, calm Stoic composure, dry wit, unhurried crisp pacing"
+            styleDirection = "Natural British English accent, calm Stoic composure, dry wit, unhurried crisp pacing",
+            basePitch = 0.90f,
+            baseSpeechRate = 0.96f
         ),
         VoicePreset(
-            id = "gb_female",
-            label = "Athena • British Female",
-            gender = VoiceGender.FEMALE,
+            id = "gb_male_lewis",
+            label = "Diogenes • British",
+            gender = VoiceGender.MALE,
             accentCode = "GB",
-            accentLabel = "British",
-            marmaladeModel = MarmaladeModelFamily.KOKORO_TTS,
-            marmaladeVoiceHint = "bf_emma",
-            voiceCharacteristic = "Kokoro TTS • Firm & Sharp",
+            accentLabel = "British (Estuary)",
+            kokoroSpeakerId = 10, // bm_lewis
+            speakerHint = "bm_lewis",
+            voiceCharacteristic = "Kokoro bm_lewis • Cutting & Sardonic",
             bcp47Locale = "en-GB",
-            styleDirection = "Natural British English accent, firm intellectual authority, poised wry edge"
+            styleDirection = "Natural British English accent, dry biting candor, swift intellectual thrust",
+            basePitch = 0.93f,
+            baseSpeechRate = 1.02f
         ),
         VoicePreset(
             id = "us_male",
-            label = "Aurelius • US Male",
+            label = "Aurelius • American",
             gender = VoiceGender.MALE,
             accentCode = "US",
             accentLabel = "American",
-            marmaladeModel = MarmaladeModelFamily.POCKET_TTS,
-            marmaladeVoiceHint = "pocket_orion",
-            voiceCharacteristic = "Pocket TTS • Firm & Resonant",
+            kokoroSpeakerId = 5, // am_adam
+            speakerHint = "am_adam",
+            voiceCharacteristic = "Kokoro am_adam • Resonant & Grounded",
             bcp47Locale = "en-US",
-            styleDirection = "Natural American English accent, grounded resonant weight, sardonic clarity"
+            styleDirection = "Natural American English accent, grounded resonant weight, sardonic clarity",
+            basePitch = 0.86f,
+            baseSpeechRate = 0.99f
+        ),
+        VoicePreset(
+            id = "us_male_michael",
+            label = "Seneca • American",
+            gender = VoiceGender.MALE,
+            accentCode = "US",
+            accentLabel = "American (East Coast)",
+            kokoroSpeakerId = 6, // am_michael
+            speakerHint = "am_michael",
+            voiceCharacteristic = "Kokoro am_michael • Crisp & Intense",
+            bcp47Locale = "en-US",
+            styleDirection = "Natural American English accent, crisp articulation, incisive philosophical intensity",
+            basePitch = 0.95f,
+            baseSpeechRate = 1.04f
+        ),
+
+        // 4 Female Kokoro INT8 Voices (2 British, 2 American)
+        VoicePreset(
+            id = "gb_female",
+            label = "Athena • British",
+            gender = VoiceGender.FEMALE,
+            accentCode = "GB",
+            accentLabel = "British",
+            kokoroSpeakerId = 7, // bf_emma
+            speakerHint = "bf_emma",
+            voiceCharacteristic = "Kokoro bf_emma • Firm & Cutting",
+            bcp47Locale = "en-GB",
+            styleDirection = "Natural British English accent, firm intellectual authority, poised wry edge",
+            basePitch = 1.04f,
+            baseSpeechRate = 0.98f
+        ),
+        VoicePreset(
+            id = "gb_female_isabella",
+            label = "Cleanthes • British",
+            gender = VoiceGender.FEMALE,
+            accentCode = "GB",
+            accentLabel = "British (RP)",
+            kokoroSpeakerId = 8, // bf_isabella
+            speakerHint = "bf_isabella",
+            voiceCharacteristic = "Kokoro bf_isabella • Poised & Ironic",
+            bcp47Locale = "en-GB",
+            styleDirection = "Natural Received Pronunciation British accent, unruffled poise, sharp irony",
+            basePitch = 1.08f,
+            baseSpeechRate = 1.00f
         ),
         VoicePreset(
             id = "us_female",
-            label = "Hypatia • US Female",
+            label = "Hypatia • American",
             gender = VoiceGender.FEMALE,
             accentCode = "US",
             accentLabel = "American",
-            marmaladeModel = MarmaladeModelFamily.POCKET_TTS,
-            marmaladeVoiceHint = "alba",
-            voiceCharacteristic = "Pocket TTS (Alba) • Smooth & Incisive",
+            kokoroSpeakerId = 1, // af_bella
+            speakerHint = "af_bella",
+            voiceCharacteristic = "Kokoro af_bella • Smooth & Incisive",
             bcp47Locale = "en-US",
-            styleDirection = "Natural American English accent, smooth conversational cadence, sharp analytical poise"
+            styleDirection = "Natural American English accent, smooth conversational cadence, sharp analytical poise",
+            basePitch = 1.06f,
+            baseSpeechRate = 1.02f
         ),
         VoicePreset(
-            id = "au_male",
-            label = "Diogenes • Australian Male",
-            gender = VoiceGender.MALE,
-            accentCode = "AU",
-            accentLabel = "Australian",
-            marmaladeModel = MarmaladeModelFamily.KITTEN_NANO,
-            marmaladeVoiceHint = "kitten_nano_m",
-            voiceCharacteristic = "Kitten Nano • Gravelly & Blunt",
-            bcp47Locale = "en-AU",
-            styleDirection = "Natural Australian English accent, gravelly blunt candor, dry irreverent humor"
-        ),
-        VoicePreset(
-            id = "au_female",
-            label = "Cassandra • Australian Female",
+            id = "us_female_sarah",
+            label = "Cassandra • American",
             gender = VoiceGender.FEMALE,
-            accentCode = "AU",
-            accentLabel = "Australian",
-            marmaladeModel = MarmaladeModelFamily.KITTEN_NANO,
-            marmaladeVoiceHint = "kitten_nano_f",
-            voiceCharacteristic = "Kitten Nano • Breezy & Cutting",
-            bcp47Locale = "en-AU",
-            styleDirection = "Natural Australian English accent, effortless natural cadence, sharp teasing irony"
-        ),
-        VoicePreset(
-            id = "in_male",
-            label = "Seneca • Indian Male",
-            gender = VoiceGender.MALE,
-            accentCode = "IN",
-            accentLabel = "Indian",
-            marmaladeModel = MarmaladeModelFamily.KOKORO_TTS,
-            marmaladeVoiceHint = "am_adam",
-            voiceCharacteristic = "Kokoro TTS • Energetic & Crisp",
-            bcp47Locale = "en-IN",
-            styleDirection = "Natural Indian English accent, crisp articulation, incisive philosophical intensity"
-        ),
-        VoicePreset(
-            id = "ie_female",
-            label = "Cleanthes • Irish Female",
-            gender = VoiceGender.FEMALE,
-            accentCode = "IE",
-            accentLabel = "Irish",
-            marmaladeModel = MarmaladeModelFamily.KOKORO_TTS,
-            marmaladeVoiceHint = "af_heart",
-            voiceCharacteristic = "Kokoro TTS (Heart) • Mature & Wry",
-            bcp47Locale = "en-IE",
-            styleDirection = "Natural Irish English accent, mature expressive warmth with wry philosophical edge"
+            accentCode = "US",
+            accentLabel = "American (Crisp)",
+            kokoroSpeakerId = 3, // af_sarah
+            speakerHint = "af_sarah",
+            voiceCharacteristic = "Kokoro af_sarah • Cool & Teasing",
+            bcp47Locale = "en-US",
+            styleDirection = "Natural American English accent, effortless cool cadence, sharp teasing irony",
+            basePitch = 1.10f,
+            baseSpeechRate = 1.04f
         )
     )
+
+    val maleVoices: List<VoicePreset>
+        get() = all.filter { it.gender == VoiceGender.MALE }
+
+    val femaleVoices: List<VoicePreset>
+        get() = all.filter { it.gender == VoiceGender.FEMALE }
 
     fun byId(id: String?): VoicePreset =
         all.firstOrNull { it.id == id } ?: all.first()

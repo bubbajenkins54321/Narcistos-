@@ -330,6 +330,33 @@ object MarketCatalog {
             isConsumable = false
         ),
         MarketItem(
+            id = "title_cynic_sovereign",
+            title = "Cynic Sovereign",
+            description = "Equip the defiant 'CYNIC SOVEREIGN' banner—unbowed by dogma or herd applause.",
+            priceCredits = 220,
+            category = MarketItemCategory.TITLE,
+            badgeText = "CYNIC SOVEREIGN",
+            isConsumable = false
+        ),
+        MarketItem(
+            id = "title_stoic_tribune",
+            title = "Stoic Tribune",
+            description = "Equip the imperial 'STOIC TRIBUNE' crest forged in relentless discipline.",
+            priceCredits = 300,
+            category = MarketItemCategory.TITLE,
+            badgeText = "STOIC TRIBUNE",
+            isConsumable = false
+        ),
+        MarketItem(
+            id = "title_apex_dialectician",
+            title = "Apex Dialectician",
+            description = "Equip the grandmaster 'APEX DIALECTICIAN' title reserved for Citadel veterans.",
+            priceCredits = 450,
+            category = MarketItemCategory.TITLE,
+            badgeText = "APEX DIALECTICIAN",
+            isConsumable = false
+        ),
+        MarketItem(
             id = "relic_double_credits",
             title = "Double-Edge Ledger",
             description = "Consumable relic: automatically doubles Credits won on your next Battle victory.",
@@ -345,6 +372,33 @@ object MarketCatalog {
             priceCredits = 30,
             category = MarketItemCategory.RELIC,
             badgeText = "-2 ELEVATION",
+            isConsumable = true
+        ),
+        MarketItem(
+            id = "relic_dialectical_shield",
+            title = "Dialectical Shield",
+            description = "Tactical relic: arm before sparring to negate your next Sage Rules escalation penalty.",
+            priceCredits = 40,
+            category = MarketItemCategory.RELIC,
+            badgeText = "BLOCK ESCALATION",
+            isConsumable = true
+        ),
+        MarketItem(
+            id = "relic_overman_elixir",
+            title = "Overman Elixir",
+            description = "Tactical relic: grants +50% XP boost across your next 3 Crucible duels.",
+            priceCredits = 55,
+            category = MarketItemCategory.RELIC,
+            badgeText = "+50% XP (3x)",
+            isConsumable = true
+        ),
+        MarketItem(
+            id = "relic_socratic_insight",
+            title = "Socratic Lens",
+            description = "Tactical relic: arm before a duel turn to gain +2 dialectical strike score.",
+            priceCredits = 35,
+            category = MarketItemCategory.RELIC,
+            badgeText = "+2 DUEL SCORE",
             isConsumable = true
         )
     )
@@ -472,6 +526,10 @@ data class ColosseumProfile(
     val equippedTitle: String? = null,
     val doubleCreditsTokens: Int = 0,
     val composureTonics: Int = 0,
+    val dialecticalShields: Int = 0,
+    val xpBoostTurns: Int = 0,
+    val insightTokens: Int = 0,
+    val isSubscribed: Boolean = false,
     val currentOrder: PhilosophicalOrder? = null,
     val customAxioms: List<AxiomChallenge> = emptyList()
 ) {
@@ -495,6 +553,16 @@ data class ColosseumProfile(
 
     val badgeBorderColor: Color
         get() = if (hasCrucibleAccess || level >= 5) badgeEvolutionTier.primaryColor else ObsidianBorder
+
+    val passCreditBonusMultiplier: Float
+        get() = if (isSubscribed) 1.25f else 1.0f
+
+    val effectiveFoundOrderCost: Int
+        get() = if (isSubscribed) {
+            DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS / 2
+        } else {
+            DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS
+        }
 }
 
 data class DuelTurn(

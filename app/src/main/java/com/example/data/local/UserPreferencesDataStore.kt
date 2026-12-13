@@ -6,8 +6,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.data.ai.MarmaladeModelFamily
 import com.example.data.ai.NarcistosMode
+import com.example.data.ai.VoiceEngineMode
 import com.example.data.ai.VoicePresets
 import com.example.data.colosseum.AxiomChallenge
 import com.example.data.colosseum.ColosseumProfile
@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 
+import com.example.data.ai.PhilosophicalArchetype
+
 private val Context.narcistosPrefs by preferencesDataStore(name = "narcistos_preferences")
 
 data class NarcistosPreferences(
@@ -29,10 +31,12 @@ data class NarcistosPreferences(
     val mode: NarcistosMode = NarcistosMode.ARENA_SPARRING,
     val autoSpeakEnabled: Boolean = true,
     val preferredVoicePresetId: String = VoicePresets.all.first().id,
-    val marmaladeModelFamily: MarmaladeModelFamily = MarmaladeModelFamily.AUTO,
+    val voiceEngineMode: VoiceEngineMode = VoiceEngineMode.SHERPA_PRIMARY,
     val preferredVoiceName: String? = null,
     val unfilteredLanguageEnabled: Boolean = false,
-    val ageVerified18Plus: Boolean = false
+    val ageVerified18Plus: Boolean = false,
+    val philosophicalArchetype: PhilosophicalArchetype = PhilosophicalArchetype.DIOGENES,
+    val isPassSubscribed: Boolean = false
 )
 
 enum class MarketPurchaseStatus {
@@ -53,10 +57,12 @@ class UserPreferencesDataStore(private val context: Context) {
         val NARCISTOS_MODE = stringPreferencesKey("narcistos_mode")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_enabled")
         val VOICE_PRESET_ID = stringPreferencesKey("preferred_voice_preset_id")
-        val MARMALADE_MODEL_FAMILY = stringPreferencesKey("marmalade_model_family")
+        val VOICE_ENGINE_MODE = stringPreferencesKey("voice_engine_mode")
         val PREFERRED_VOICE = stringPreferencesKey("preferred_voice_name")
         val UNFILTERED_LANGUAGE = booleanPreferencesKey("unfiltered_language_enabled")
         val AGE_VERIFIED_18_PLUS = booleanPreferencesKey("age_verified_18_plus")
+        val PHILOSOPHICAL_ARCHETYPE = stringPreferencesKey("philosophical_archetype")
+        val IS_PASS_SUBSCRIBED = booleanPreferencesKey("is_pass_subscribed")
 
         val COLOSSEUM_USERNAME = stringPreferencesKey("colosseum_username")
         val CRUCIBLE_UNLOCKED = booleanPreferencesKey("crucible_unlocked")
@@ -71,6 +77,9 @@ class UserPreferencesDataStore(private val context: Context) {
         val EQUIPPED_TITLE = stringPreferencesKey("equipped_market_title")
         val DOUBLE_CREDITS_TOKENS = intPreferencesKey("double_credits_tokens")
         val COMPOSURE_TONICS = intPreferencesKey("composure_tonics")
+        val DIALECTICAL_SHIELDS = intPreferencesKey("dialectical_shields")
+        val XP_BOOST_TURNS = intPreferencesKey("xp_boost_turns")
+        val INSIGHT_TOKENS = intPreferencesKey("insight_tokens")
         val CURRENT_ORDER_JSON = stringPreferencesKey("current_philosophical_order_json")
 
         // Legacy keys for seamless migration
@@ -85,15 +94,19 @@ class UserPreferencesDataStore(private val context: Context) {
     val preferences: Flow<NarcistosPreferences> = context.narcistosPrefs.data.map { prefs ->
         val ageVerified = prefs[Keys.AGE_VERIFIED_18_PLUS] ?: false
         val unfiltered = if (ageVerified) (prefs[Keys.UNFILTERED_LANGUAGE] ?: false) else false
+        val archetype = PhilosophicalArchetype.fromName(prefs[Keys.PHILOSOPHICAL_ARCHETYPE])
+        val isPassSub = prefs[Keys.IS_PASS_SUBSCRIBED] ?: false
         NarcistosPreferences(
             personalityDial = (prefs[Keys.PERSONALITY_DIAL] ?: 3).coerceIn(1, 10),
             mode = NarcistosMode.fromName(prefs[Keys.NARCISTOS_MODE]),
             autoSpeakEnabled = prefs[Keys.AUTO_SPEAK] ?: true,
             preferredVoicePresetId = prefs[Keys.VOICE_PRESET_ID] ?: VoicePresets.all.first().id,
-            marmaladeModelFamily = MarmaladeModelFamily.fromName(prefs[Keys.MARMALADE_MODEL_FAMILY]),
+            voiceEngineMode = VoiceEngineMode.fromName(prefs[Keys.VOICE_ENGINE_MODE]),
             preferredVoiceName = prefs[Keys.PREFERRED_VOICE],
             unfilteredLanguageEnabled = unfiltered,
-            ageVerified18Plus = ageVerified
+            ageVerified18Plus = ageVerified,
+            philosophicalArchetype = archetype,
+            isPassSubscribed = isPassSub
         )
     }
 
@@ -115,6 +128,10 @@ class UserPreferencesDataStore(private val context: Context) {
         val equippedTitle = prefs[Keys.EQUIPPED_TITLE]
         val doubleTokens = (prefs[Keys.DOUBLE_CREDITS_TOKENS] ?: 0).coerceAtLeast(0)
         val tonics = (prefs[Keys.COMPOSURE_TONICS] ?: 0).coerceAtLeast(0)
+        val shields = (prefs[Keys.DIALECTICAL_SHIELDS] ?: 0).coerceAtLeast(0)
+        val xpBoostTurns = (prefs[Keys.XP_BOOST_TURNS] ?: 0).coerceAtLeast(0)
+        val insightTokens = (prefs[Keys.INSIGHT_TOKENS] ?: 0).coerceAtLeast(0)
+        val isPassSub = prefs[Keys.IS_PASS_SUBSCRIBED] ?: false
         val currentOrder = prefs[Keys.CURRENT_ORDER_JSON]?.let(::parseOrderJson)
         val customJson = prefs[Keys.COLOSSEUM_CUSTOM_AXIOMS]
             ?: prefs[Keys.LEGACY_COLISEUM_CUSTOM_AXIOMS]
@@ -133,9 +150,33 @@ class UserPreferencesDataStore(private val context: Context) {
             equippedTitle = equippedTitle,
             doubleCreditsTokens = doubleTokens,
             composureTonics = tonics,
+            dialecticalShields = shields,
+            xpBoostTurns = xpBoostTurns,
+            insightTokens = insightTokens,
+            isSubscribed = isPassSub,
             currentOrder = currentOrder,
             customAxioms = customAxioms
         )
+    }
+
+    suspend fun setPhilosophicalArchetype(archetype: PhilosophicalArchetype) {
+        context.narcistosPrefs.edit { prefs ->
+            prefs[Keys.PHILOSOPHICAL_ARCHETYPE] = archetype.name
+        }
+    }
+
+    suspend fun setPassSubscribed(subscribed: Boolean) {
+        context.narcistosPrefs.edit { prefs ->
+            prefs[Keys.IS_PASS_SUBSCRIBED] = subscribed
+        }
+    }
+
+    suspend fun addCredits(amount: Int) {
+        if (amount <= 0) return
+        context.narcistosPrefs.edit { prefs ->
+            val current = (prefs[Keys.CREDITS_BALANCE] ?: DEFAULT_STARTING_CREDITS).coerceAtLeast(0)
+            prefs[Keys.CREDITS_BALANCE] = current + amount
+        }
     }
 
     suspend fun setPersonalityDial(level: Int) {
@@ -163,10 +204,9 @@ class UserPreferencesDataStore(private val context: Context) {
         }
     }
 
-    suspend fun setMarmaladeModelFamily(family: MarmaladeModelFamily) {
+    suspend fun setVoiceEngineMode(mode: VoiceEngineMode) {
         context.narcistosPrefs.edit { prefs ->
-            prefs[Keys.MARMALADE_MODEL_FAMILY] = family.name
-            prefs.remove(Keys.PREFERRED_VOICE)
+            prefs[Keys.VOICE_ENGINE_MODE] = mode.name
         }
     }
 
@@ -314,6 +354,18 @@ class UserPreferencesDataStore(private val context: Context) {
                         val existing = (prefs[Keys.COMPOSURE_TONICS] ?: 0).coerceAtLeast(0)
                         prefs[Keys.COMPOSURE_TONICS] = existing + 1
                     }
+                    "relic_dialectical_shield" -> {
+                        val existing = (prefs[Keys.DIALECTICAL_SHIELDS] ?: 0).coerceAtLeast(0)
+                        prefs[Keys.DIALECTICAL_SHIELDS] = existing + 1
+                    }
+                    "relic_overman_elixir" -> {
+                        val existing = (prefs[Keys.XP_BOOST_TURNS] ?: 0).coerceAtLeast(0)
+                        prefs[Keys.XP_BOOST_TURNS] = existing + 3
+                    }
+                    "relic_socratic_insight" -> {
+                        val existing = (prefs[Keys.INSIGHT_TOKENS] ?: 0).coerceAtLeast(0)
+                        prefs[Keys.INSIGHT_TOKENS] = existing + 1
+                    }
                     else -> {
                         owned += item.id
                         prefs[Keys.OWNED_MARKET_ITEMS] = serializeStringSetJson(owned)
@@ -347,6 +399,42 @@ class UserPreferencesDataStore(private val context: Context) {
         return consumed
     }
 
+    suspend fun consumeDialecticalShield(): Boolean {
+        var consumed = false
+        context.narcistosPrefs.edit { prefs ->
+            val count = (prefs[Keys.DIALECTICAL_SHIELDS] ?: 0).coerceAtLeast(0)
+            if (count > 0) {
+                prefs[Keys.DIALECTICAL_SHIELDS] = count - 1
+                consumed = true
+            }
+        }
+        return consumed
+    }
+
+    suspend fun consumeXpBoostTurn(): Boolean {
+        var consumed = false
+        context.narcistosPrefs.edit { prefs ->
+            val count = (prefs[Keys.XP_BOOST_TURNS] ?: 0).coerceAtLeast(0)
+            if (count > 0) {
+                prefs[Keys.XP_BOOST_TURNS] = count - 1
+                consumed = true
+            }
+        }
+        return consumed
+    }
+
+    suspend fun consumeInsightToken(): Boolean {
+        var consumed = false
+        context.narcistosPrefs.edit { prefs ->
+            val count = (prefs[Keys.INSIGHT_TOKENS] ?: 0).coerceAtLeast(0)
+            if (count > 0) {
+                prefs[Keys.INSIGHT_TOKENS] = count - 1
+                consumed = true
+            }
+        }
+        return consumed
+    }
+
     suspend fun foundPhilosophicalOrder(
         name: String,
         motto: String,
@@ -362,7 +450,13 @@ class UserPreferencesDataStore(private val context: Context) {
         var status = OrderActionStatus.INSUFFICIENT_CREDITS
         context.narcistosPrefs.edit { prefs ->
             val currentCredits = (prefs[Keys.CREDITS_BALANCE] ?: DEFAULT_STARTING_CREDITS).coerceAtLeast(0)
-            if (currentCredits < DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS) {
+            val isPassSub = prefs[Keys.IS_PASS_SUBSCRIBED] ?: false
+            val effectiveCost = if (isPassSub) {
+                DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS / 2
+            } else {
+                DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS
+            }
+            if (currentCredits < effectiveCost) {
                 status = OrderActionStatus.INSUFFICIENT_CREDITS
                 return@edit
             }
@@ -376,7 +470,7 @@ class UserPreferencesDataStore(private val context: Context) {
                 memberCount = 1,
                 treasuryWins = prefs[Keys.COLOSSEUM_WINS] ?: 0
             )
-            prefs[Keys.CREDITS_BALANCE] = currentCredits - DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS
+            prefs[Keys.CREDITS_BALANCE] = currentCredits - effectiveCost
             prefs[Keys.CURRENT_ORDER_JSON] = serializeOrderJson(newOrder)
             status = OrderActionStatus.SUCCESS
         }

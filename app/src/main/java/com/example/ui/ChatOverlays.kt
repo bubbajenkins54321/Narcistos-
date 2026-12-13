@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material3.AlertDialog
@@ -70,10 +69,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.ai.DialProfiles
-import com.example.data.ai.MarmaladeModelFamily
+import com.example.data.ai.EmbeddedTtsStatus
 import com.example.data.ai.NarcistosMode
+import com.example.data.ai.PhilosophicalArchetype
+import com.example.data.ai.VoiceEngineMode
+import com.example.data.ai.VoicePreset
 import com.example.data.ai.VoicePresets
 import com.example.ui.colosseum.UserProgressionCrest
 import com.example.ui.theme.AmberFallacy
@@ -175,7 +179,7 @@ fun TacticalSidePane(
                         color = CobaltJudo
                     )
                     Text(
-                        text = "Model: ${uiState.marmaladeModelFamily.displayName}",
+                        text = "Mode: ${uiState.voiceEngineMode.displayName}",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -221,7 +225,7 @@ fun SettingsSheetContent(
     onDialChange: (Int) -> Unit,
     onRequestToggleUnfiltered: (Boolean) -> Unit,
     onAutoSpeakToggle: (Boolean) -> Unit,
-    onMarmaladeModelSelected: (MarmaladeModelFamily) -> Unit,
+    onVoiceEngineModeSelected: (VoiceEngineMode) -> Unit = {},
     onVoicePresetSelected: (String) -> Unit,
     onVoiceSelected: (String?) -> Unit,
     onTestVoice: () -> Unit,
@@ -231,7 +235,13 @@ fun SettingsSheetContent(
     onRestorePurchases: () -> Unit,
     onOpenMarket: () -> Unit,
     onResetThread: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onArchetypeSelected: (PhilosophicalArchetype) -> Unit = {},
+    onPurchaseMonthlyPass: () -> Unit = {},
+    onPurchaseCredits100: () -> Unit = {},
+    onPurchaseCredits500: () -> Unit = {},
+    onPurchaseCredits1500: () -> Unit = {},
+    onOpenPrivacyInfo: () -> Unit = {}
 ) {
     val currentDial = DialProfiles.forLevel(uiState.personalityDial)
 
@@ -265,14 +275,15 @@ fun SettingsSheetContent(
             }
         }
 
-        // Free-to-Play Profile, Credits & One-Time Crucible Access Card (Google Play)
+        // Google Play Store: Subscriptions, Consumable Credits & Crucible Unlock
         val profile = uiState.colosseumProfile
         val billing = uiState.billingState
         val hasCrucible = profile.hasCrucibleAccess
+        val isPassActive = billing.isPassSubscribed || profile.isSubscribed
         Surface(
             color = ObsidianElevated,
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.5.dp, if (hasCrucible) CrimsonAccent else ObsidianBorder)
+            border = BorderStroke(1.5.dp, if (isPassActive || hasCrucible) CrimsonAccent else ObsidianBorder)
         ) {
             Column(
                 modifier = Modifier
@@ -292,12 +303,12 @@ fun SettingsSheetContent(
                     ) {
                         UserProgressionCrest(
                             level = profile.level,
-                            hasCrucibleAccess = hasCrucible,
+                            hasCrucibleAccess = hasCrucible || isPassActive,
                             size = 48.dp
                         )
                         Column {
                             Text(
-                                text = "Free-to-Play • ${profile.credits} Credits",
+                                text = "${profile.credits} Sparring Credits",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary
                             )
@@ -307,36 +318,33 @@ fun SettingsSheetContent(
                                 color = if (profile.isInvictus) CrimsonAccent else TextSecondary
                             )
                             Text(
-                                text = profile.currentOrder?.let { "Order: ${it.name}" }
-                                    ?: "No Philosophical Order joined yet",
+                                text = if (isPassActive) "⭐ Sparring Pass Active (Unlimited)" else "Free Tier Sparring",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextMuted
+                                color = if (isPassActive) AmberFallacy else TextMuted
                             )
                         }
                     }
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (hasCrucible) CrimsonDim else ObsidianBg,
-                        border = BorderStroke(1.dp, if (hasCrucible) CrimsonAccent else ObsidianBorder)
+                        color = if (isPassActive) AmberFallacy.copy(alpha = 0.2f) else if (hasCrucible) CrimsonDim else ObsidianBg,
+                        border = BorderStroke(1.dp, if (isPassActive) AmberFallacy else if (hasCrucible) CrimsonAccent else ObsidianBorder)
                     ) {
                         Text(
-                            text = stringResource(
-                                if (hasCrucible) R.string.billing_active_badge else R.string.billing_free_badge
-                            ),
+                            text = if (isPassActive) "PASS ACTIVE" else if (hasCrucible) "CRUCIBLE" else "FREE",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (hasCrucible) CrimsonAccent else TextSecondary,
+                            color = if (isPassActive) AmberFallacy else if (hasCrucible) CrimsonAccent else TextSecondary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
 
                 Text(
-                    text = if (hasCrucible) {
-                        "The Crucible is permanently unlocked via Google Play. All Chambers, Axiom Board publishing, and Invictus ranks are open."
+                    text = if (isPassActive) {
+                        "You hold the Monthly Sparring Pass via Google Play. You enjoy unlimited sparring turns, all Crucible chambers, and priority AI gateway routing."
                     } else {
-                        "Cynical Sage, Random Battles, Market, and Orders are Free to Play. Unlock The Crucible once for ${billing.displayPrice} via Google Play (no subscriptions)."
+                        "All payments and subscriptions stay strictly within Google Play. Unlock unlimited sparring with the Monthly Pass or recharge instant credits below."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
@@ -350,12 +358,94 @@ fun SettingsSheetContent(
                     )
                 }
 
+                // Monthly Subscription Pass
+                if (!isPassActive) {
+                    Button(
+                        onClick = onPurchaseMonthlyPass,
+                        enabled = !billing.isPurchasePending,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AmberFallacy,
+                            contentColor = ObsidianBg
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("purchase_monthly_pass_button")
+                    ) {
+                        Text(
+                            text = "⭐ Monthly Sparring Pass • ${billing.displayPassPrice}",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+
+                // Consumable Credit Packs
+                Text(
+                    text = "Refill Sparring Credits (Google Play Consumable):",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onPurchaseCredits100,
+                        enabled = !billing.isPurchasePending,
+                        border = BorderStroke(1.dp, ObsidianBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("purchase_credits_100_button")
+                    ) {
+                        Text(
+                            text = "+100 Credits • ${billing.display100Price}",
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onPurchaseCredits500,
+                        enabled = !billing.isPurchasePending,
+                        border = BorderStroke(1.dp, CobaltJudo),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("purchase_credits_500_button")
+                    ) {
+                        Text(
+                            text = "+500 Credits • ${billing.display500Price}",
+                            color = CobaltJudo,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onPurchaseCredits1500,
+                    enabled = !billing.isPurchasePending,
+                    border = BorderStroke(1.dp, AmberFallacy.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("purchase_credits_1500_button")
+                ) {
+                    Text(
+                        text = "+1,500 Sovereign Vault • ${billing.display1500Price}",
+                        color = AmberFallacy,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
+                // Lifetime Crucible Unlock & Restore
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (hasCrucible) {
+                    if (hasCrucible || isPassActive) {
                         OutlinedButton(
                             onClick = onOpenMarket,
                             border = BorderStroke(1.dp, CrimsonAccent),
@@ -367,18 +457,6 @@ fun SettingsSheetContent(
                             Text(
                                 text = "Open Market & Orders",
                                 color = CrimsonAccent,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                        TextButton(
-                            onClick = onRestorePurchases,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("restore_purchases_button")
-                        ) {
-                            Text(
-                                text = "Refresh",
-                                color = TextSecondary,
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
@@ -399,24 +477,96 @@ fun SettingsSheetContent(
                                 text = if (billing.isPurchasePending) {
                                     stringResource(R.string.billing_pending_label)
                                 } else {
-                                    "Unlock Crucible • ${billing.displayPrice}"
+                                    "Crucible Lifetime • ${billing.displayPrice}"
                                 },
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
-                        OutlinedButton(
-                            onClick = onRestorePurchases,
-                            border = BorderStroke(1.dp, ObsidianBorder),
+                    }
+
+                    TextButton(
+                        onClick = onRestorePurchases,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("restore_purchases_button")
+                    ) {
+                        Text(
+                            text = "Refresh",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+        }
+
+        // Philosophical Archetype Section
+        Surface(
+            color = ObsidianElevated,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, ObsidianBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Philosophical Archetype",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Switch Cynical Sage's core tone and philosophical perspective:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PhilosophicalArchetype.entries.forEach { arc ->
+                        val isSelected = arc == uiState.philosophicalArchetype
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) CrimsonDim else ObsidianBg,
+                            border = BorderStroke(
+                                1.5.dp,
+                                if (isSelected) CrimsonAccent else ObsidianBorder
+                            ),
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("restore_purchases_button")
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onArchetypeSelected(arc) }
+                                .testTag("archetype_pill_${arc.id}")
                         ) {
-                            Text(
-                                text = "Restore",
-                                color = TextPrimary,
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = arc.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) CrimsonAccent else TextPrimary
+                                    )
+                                    Text(
+                                        text = arc.tagline,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                if (isSelected) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = CrimsonAccent,
+                                        modifier = Modifier.size(8.dp)
+                                    ) {}
+                                }
+                            }
                         }
                     }
                 }
@@ -660,16 +810,22 @@ fun SettingsSheetContent(
 
                 HorizontalDivider(color = ObsidianBorder)
 
-                // Marmalade TTS Engine Status + Fallback Action
+                // Unified Sherpa-ONNX Engine Status (Kokoro TTS + Zipformer STT) + System Fallback
                 val voiceState = uiState.voiceState
+                val sherpaTtsOk = uiState.voiceEngineMode == VoiceEngineMode.SHERPA_PRIMARY &&
+                    (voiceState.isEmbeddedKokoroActive || voiceState.isKokoroBundled) &&
+                    voiceState.embeddedStatus != EmbeddedTtsStatus.FAILED_FALLBACK
+                val sherpaSttOk = (voiceState.isEmbeddedSttActive || voiceState.isSttBundled) &&
+                    voiceState.sttStatus != EmbeddedTtsStatus.FAILED_FALLBACK
+                val statusOk = sherpaTtsOk || voiceState.isTtsReady
                 Surface(
                     color = ObsidianBg,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (voiceState.isUsingMarmalade) SageCalm.copy(alpha = 0.5f) else AmberFallacy.copy(alpha = 0.45f)
+                        if (statusOk) SageCalm.copy(alpha = 0.5f) else AmberFallacy.copy(alpha = 0.45f)
                     ),
-                    modifier = Modifier.testTag("marmalade_engine_status_card")
+                    modifier = Modifier.testTag("sherpa_engine_status_card")
                 ) {
                     Column(
                         modifier = Modifier
@@ -678,29 +834,43 @@ fun SettingsSheetContent(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (voiceState.isUsingMarmalade) {
-                                "Marmalade TTS Engine Active"
-                            } else if (voiceState.isMarmaladeInstalled) {
-                                "Marmalade Detected — Using System Fallback"
-                            } else {
-                                "Fallback: System TTS (Marmalade Not Installed)"
+                            text = when {
+                                uiState.voiceEngineMode == VoiceEngineMode.SHERPA_PRIMARY &&
+                                    voiceState.isEmbeddedKokoroActive ->
+                                    "Sherpa-ONNX Active (Kokoro TTS + Zipformer STT)"
+                                uiState.voiceEngineMode == VoiceEngineMode.SHERPA_PRIMARY &&
+                                    voiceState.embeddedStatus == EmbeddedTtsStatus.PREPARING ->
+                                    "Loading Kokoro INT8… (System Fallback Standby)"
+                                sherpaTtsOk && sherpaSttOk ->
+                                    "Sherpa-ONNX Ready (Kokoro TTS + Zipformer STT)"
+                                sherpaTtsOk ->
+                                    "Kokoro INT8 Ready • System Mic Fallback"
+                                uiState.voiceEngineMode == VoiceEngineMode.SYSTEM_TTS ->
+                                    "Android System TTS Active"
+                                else ->
+                                    "Fallback: Android System TTS & Speech"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (voiceState.isUsingMarmalade) SageCalm else AmberFallacy
+                            color = if (statusOk) SageCalm else AmberFallacy
                         )
                         Text(
-                            text = if (voiceState.isUsingMarmalade) {
-                                "Routing speech directly through app.marmalade.tts for Kitten Nano, Kokoro TTS, and Pocket TTS synthesis."
-                            } else {
-                                "Install or enable Marmalade TTS in Android Text-to-Speech settings to unlock Kitten Nano, Kokoro TTS, and Pocket TTS models."
+                            text = when {
+                                uiState.voiceEngineMode == VoiceEngineMode.SHERPA_PRIMARY &&
+                                    voiceState.embeddedStatus != EmbeddedTtsStatus.FAILED_FALLBACK &&
+                                    (voiceState.isEmbeddedKokoroActive || voiceState.isKokoroBundled) ->
+                                    "On-device Kokoro-82M INT8 voices (4 male, 4 female) paired with streaming Zipformer EN-20M mic STT, with automatic Android System fallback."
+                                uiState.voiceEngineMode == VoiceEngineMode.SYSTEM_TTS ->
+                                    "Speech output is routed directly through Android System TTS; mic STT remains on-device unless unavailable."
+                                else ->
+                                    "Embedded Sherpa-ONNX neural weights unavailable here; using built-in Android System TTS and SpeechRecognizer."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
                                 onClick = onOpenTtsSettings,
@@ -732,7 +902,7 @@ fun SettingsSheetContent(
                 }
 
                 Text(
-                    text = "Marmalade Voice Model",
+                    text = "Voice Synthesis Routing",
                     style = MaterialTheme.typography.labelMedium,
                     color = CobaltJudo
                 )
@@ -741,10 +911,10 @@ fun SettingsSheetContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    MarmaladeModelFamily.entries.forEach { family ->
-                        val selected = uiState.marmaladeModelFamily == family
+                    VoiceEngineMode.entries.forEach { engineMode ->
+                        val selected = uiState.voiceEngineMode == engineMode
                         Surface(
-                            onClick = { onMarmaladeModelSelected(family) },
+                            onClick = { onVoiceEngineModeSelected(engineMode) },
                             shape = RoundedCornerShape(10.dp),
                             color = if (selected) CobaltJudo.copy(alpha = 0.16f) else ObsidianBg,
                             border = BorderStroke(
@@ -753,17 +923,17 @@ fun SettingsSheetContent(
                             ),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .testTag("marmalade_model_${family.name.lowercase()}")
+                                .testTag("voice_engine_mode_${engineMode.name.lowercase()}")
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                                 Text(
-                                    text = family.displayName,
+                                    text = engineMode.displayName,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = if (selected) CobaltJudo else TextPrimary
                                 )
                                 Text(
-                                    text = family.description,
+                                    text = engineMode.description,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextMuted
                                 )
@@ -774,66 +944,28 @@ fun SettingsSheetContent(
 
                 HorizontalDivider(color = ObsidianBorder)
 
-                Text(
-                    text = "Persona Voices (Marmalade Model & Accent)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = CobaltJudo
+                NeuralVoiceGroupSection(
+                    heading = "Male Neural Voices (${VoicePresets.maleVoices.size})",
+                    presets = VoicePresets.maleVoices,
+                    selectedPresetId = uiState.preferredVoicePresetId,
+                    onVoicePresetSelected = onVoicePresetSelected,
+                    sectionTestTag = "male_voices_section"
                 )
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    VoicePresets.all.forEach { preset ->
-                        val isSelected = uiState.preferredVoicePresetId == preset.id
-                        Surface(
-                            onClick = { onVoicePresetSelected(preset.id) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) CobaltJudo.copy(alpha = 0.16f) else ObsidianBg,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) CobaltJudo else ObsidianBorder
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("voice_preset_${preset.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.RecordVoiceOver,
-                                    contentDescription = null,
-                                    tint = if (isSelected) CobaltJudo else TextSecondary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = preset.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSelected) CobaltJudo else TextPrimary
-                                    )
-                                    Text(
-                                        text = preset.voiceCharacteristic,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextMuted
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                NeuralVoiceGroupSection(
+                    heading = "Female Neural Voices (${VoicePresets.femaleVoices.size})",
+                    presets = VoicePresets.femaleVoices,
+                    selectedPresetId = uiState.preferredVoicePresetId,
+                    onVoicePresetSelected = onVoicePresetSelected,
+                    sectionTestTag = "female_voices_section"
+                )
 
-                if (uiState.voiceState.availableVoices.isNotEmpty()) {
+                if (uiState.voiceState.availableVoices.isNotEmpty() &&
+                    uiState.voiceEngineMode == VoiceEngineMode.SYSTEM_TTS
+                ) {
                     HorizontalDivider(color = ObsidianBorder)
                     Text(
-                        text = if (uiState.voiceState.isUsingMarmalade) {
-                            "Marmalade Installed Voice Override"
-                        } else {
-                            "Installed Engine Voice Override"
-                        },
+                        text = "System TTS Voice Override",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextSecondary
                     )
@@ -891,6 +1023,28 @@ fun SettingsSheetContent(
             )
         }
 
+        OutlinedButton(
+            onClick = onOpenPrivacyInfo,
+            border = BorderStroke(1.dp, ObsidianBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("open_privacy_info_button")
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = CobaltJudo,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Privacy, Billing & AI Transparency",
+                color = TextPrimary,
+                style = MaterialTheme.typography.labelMedium
+            )
+        }
+
         Button(
             onClick = onResetThread,
             enabled = !uiState.isLockedOut,
@@ -925,6 +1079,281 @@ fun SettingsSheetContent(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+fun PrivacyAndPlayInfoDialog(
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurface,
+        titleContentColor = TextPrimary,
+        textContentColor = TextSecondary,
+        modifier = Modifier.testTag("privacy_play_info_dialog"),
+        title = {
+            Text(
+                text = "Privacy, Billing & AI Transparency",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Black,
+                color = TextPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "ON-DEVICE VOICE & STORAGE",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = SageCalm
+                )
+                Text(
+                    text = "Voice synthesis (Kokoro INT8) and microphone transcription (Zipformer EN-20M) run locally on your device. Sparring transcripts and arena progression stay in local device storage and can be deleted anytime from the Debate Archives drawer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+
+                HorizontalDivider(color = ObsidianBorder)
+
+                Text(
+                    text = "AI GATEWAY ROUTING",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = CobaltJudo
+                )
+                Text(
+                    text = "Debate prompts are attested via Firebase App Check and routed over encrypted HTTPS through Cynical Sage's Cloud Function proxy (Groq, OpenRouter, EdenAI) with automatic Gemini fallback. Zero third-party API keys are stored in the app binary.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+
+                HorizontalDivider(color = ObsidianBorder)
+
+                Text(
+                    text = "GOOGLE PLAY BILLING & SUBSCRIPTIONS",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AmberFallacy
+                )
+                Text(
+                    text = "All purchases—including the Monthly Sparring Pass, lifetime Crucible unlock, and consumable Battle Credit packs—are processed strictly by Google Play. Manage or cancel subscriptions anytime in Google Play Store > Subscriptions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CrimsonAccent,
+                    contentColor = ObsidianBg
+                ),
+                modifier = Modifier.testTag("close_privacy_info_button")
+            ) {
+                Text("Close", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NeuralVoiceGroupSection(
+    heading: String,
+    presets: List<VoicePreset>,
+    selectedPresetId: String,
+    onVoicePresetSelected: (String) -> Unit,
+    sectionTestTag: String
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.testTag(sectionTestTag)
+    ) {
+        Text(
+            text = heading,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = CobaltJudo
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            presets.forEach { preset ->
+                val isSelected = selectedPresetId == preset.id
+                Surface(
+                    onClick = { onVoicePresetSelected(preset.id) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) CobaltJudo.copy(alpha = 0.16f) else ObsidianBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) CobaltJudo else ObsidianBorder
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("voice_preset_${preset.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.RecordVoiceOver,
+                            contentDescription = null,
+                            tint = if (isSelected) CobaltJudo else TextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Column {
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) CobaltJudo else TextPrimary
+                            )
+                            Text(
+                                text = preset.voiceCharacteristic,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NeuralVoicesDialog(
+    uiState: SparringUiState,
+    onVoicePresetSelected: (String) -> Unit,
+    onTestVoice: () -> Unit,
+    onOpenTtsSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val voiceState = uiState.voiceState
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = ObsidianSurface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.5.dp, CobaltJudo.copy(alpha = 0.7f)),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 580.dp)
+                .testTag("neural_voices_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "SHERPA-ONNX KOKORO VOICES",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = when {
+                                uiState.voiceEngineMode == VoiceEngineMode.SHERPA_PRIMARY &&
+                                    voiceState.isEmbeddedKokoroActive ->
+                                    "Kokoro INT8 Active • 4 Male & 4 Female Speakers"
+                                uiState.voiceEngineMode == VoiceEngineMode.SHERPA_PRIMARY &&
+                                    voiceState.embeddedStatus == EmbeddedTtsStatus.PREPARING ->
+                                    "Loading Kokoro INT8… (System Fallback Standby)"
+                                uiState.voiceEngineMode == VoiceEngineMode.SHERPA_PRIMARY &&
+                                    voiceState.isKokoroBundled &&
+                                    voiceState.embeddedStatus != EmbeddedTtsStatus.FAILED_FALLBACK ->
+                                    "Kokoro INT8 Ready • 4 Male & 4 Female Speakers"
+                                else ->
+                                    "System TTS Fallback • Calibrated for 4 Male & 4 Female Voices"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (voiceState.isEmbeddedKokoroActive || voiceState.isKokoroBundled) SageCalm else CobaltJudo
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close voice picker",
+                            tint = TextSecondary
+                        )
+                    }
+                }
+
+                NeuralVoiceGroupSection(
+                    heading = "Male Neural Voices (${VoicePresets.maleVoices.size})",
+                    presets = VoicePresets.maleVoices,
+                    selectedPresetId = uiState.preferredVoicePresetId,
+                    onVoicePresetSelected = onVoicePresetSelected,
+                    sectionTestTag = "dialog_male_voices_section"
+                )
+
+                HorizontalDivider(color = ObsidianBorder)
+
+                NeuralVoiceGroupSection(
+                    heading = "Female Neural Voices (${VoicePresets.femaleVoices.size})",
+                    presets = VoicePresets.femaleVoices,
+                    selectedPresetId = uiState.preferredVoicePresetId,
+                    onVoicePresetSelected = onVoicePresetSelected,
+                    sectionTestTag = "dialog_female_voices_section"
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onTestVoice,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CobaltJudo,
+                            contentColor = ObsidianBg
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("dialog_test_voice_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Preview Voice", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenTtsSettings,
+                        border = BorderStroke(1.dp, ObsidianBorder),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text("TTS Settings", color = TextPrimary, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
     }
 }
 

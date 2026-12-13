@@ -2,8 +2,6 @@ package com.example.voice
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,15 +13,21 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
-import com.example.data.ai.MarmaladeModelFamily
+import com.example.data.ai.EmbeddedTtsStatus
 import com.example.data.ai.NarcistosMode
+import com.example.data.ai.VoiceEngineMode
 import com.example.data.ai.VoiceGender
 import com.example.data.ai.VoicePreset
 import com.example.data.ai.VoicePresets
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
 
@@ -33,10 +37,13 @@ data class VoiceUiState(
     val isSpeaking: Boolean = false,
     val isTtsReady: Boolean = false,
     val isSpeechRecognitionAvailable: Boolean = true,
-    val isMarmaladeInstalled: Boolean = false,
-    val isUsingMarmalade: Boolean = false,
-    val activeEnginePackage: String = "",
-    val activeEngineLabel: String = "Initializing Speech Engine…",
+    val isKokoroBundled: Boolean = false,
+    val isEmbeddedKokoroActive: Boolean = false,
+    val embeddedStatus: EmbeddedTtsStatus = EmbeddedTtsStatus.UNINITIALIZED,
+    val isSttBundled: Boolean = false,
+    val isEmbeddedSttActive: Boolean = false,
+    val sttStatus: EmbeddedTtsStatus = EmbeddedTtsStatus.UNINITIALIZED,
+    val activeEngineLabel: String = "Sherpa-ONNX Ready",
     val partialTranscript: String = "",
     val availableVoices: List<VoiceOption> = emptyList(),
     val voiceError: String? = null
@@ -47,17 +54,27 @@ data class VoiceOption(
     val displayLabel: String,
     val accentCode: String,
     val genderHint: VoiceGender?,
-    val modelFamily: MarmaladeModelFamily,
     val isNetwork: Boolean
 )
 
 class NarcistosVoiceEngine(
     context: Context,
-    private val installedTtsPackagesProvider: (() -> Set<String>)? = null,
-    private val speechRecognitionAvailabilityProvider: (() -> Boolean)? = null
+    private val speechRecognitionAvailabilityProvider: (() -> Boolean)? = null,
+    kokoroAssetPresenceProvider: (() -> Boolean)? = null,
+    sttAssetPresenceProvider: (() -> Boolean)? = null
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val kokoroSynthesizer = EmbeddedKokoroSynthesizer(
+        context = appContext,
+        assetPresenceCheck = kokoroAssetPresenceProvider
+    )
+    private val sttRecognizer = EmbeddedSherpaSttRecognizer(
+        context = appContext,
+        assetPresenceCheck = sttAssetPresenceProvider
+    )
 
     private val _state = MutableStateFlow(
         VoiceUiState(
@@ -70,9 +87,16 @@ class NarcistosVoiceEngine(
     @Volatile
     private var tts: TextToSpeech? = null
     @Volatile
+    private var isSystemTtsInitialized = false
+    @Volatile
     private var isReleased = false
     @Volatile
     private var activeUtteranceId: String? = null
+    @Volatile
+    private var listeningWithEmbeddedStt = false
+    @Volatile
+    private var lastEngineMode: VoiceEngineMode = VoiceEngineMode.SHERPA_PRIMARY
+
     private var speechRecognizer: SpeechRecognizer? = null
     private var onFinalResultCallback: ((String) -> Unit)? = null
     private var onUtteranceCompletedCallback: (() -> Unit)? = null
@@ -80,7 +104,78 @@ class NarcistosVoiceEngine(
     private var ttsVoiceObjects: List<Voice> = emptyList()
 
     init {
-        initTextToSpeech()
+        observeEmbeddedState()
+        kokoroSynthesizer.verifyAssetsAsync()
+        sttRecognizer.verifyAssetsAsync()
+        initSystemTextToSpeech()
+    }
+
+    private fun observeEmbeddedState() {
+        engineScope.launch {
+            kokoroSynthesizer.hasBundledAssets.collect { bundled ->
+                _state.update { current ->
+                    current.copy(
+                        isKokoroBundled = bundled,
+                        isTtsReady = current.isEmbeddedKokoroActive || isSystemTtsInitialized || bundled,
+                        activeEngineLabel = computeIdleEngineLabel(current.copy(isKokoroBundled = bundled))
+                    )
+                }
+            }
+        }
+        engineScope.launch {
+            kokoroSynthesizer.status.collect { status ->
+                val active = status == EmbeddedTtsStatus.READY
+                _state.update { current ->
+                    val updated = current.copy(
+                        embeddedStatus = status,
+                        isEmbeddedKokoroActive = active,
+                        isTtsReady = active || isSystemTtsInitialized || current.isKokoroBundled
+                    )
+                    updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
+                }
+            }
+        }
+        engineScope.launch {
+            sttRecognizer.hasBundledAssets.collect { bundled ->
+                _state.update { current ->
+                    val speechAvailable = bundled ||
+                        (speechRecognitionAvailabilityProvider?.invoke()
+                            ?: SpeechRecognizer.isRecognitionAvailable(appContext))
+                    current.copy(
+                        isSttBundled = bundled,
+                        isSpeechRecognitionAvailable = speechAvailable
+                    )
+                }
+            }
+        }
+        engineScope.launch {
+            sttRecognizer.status.collect { status ->
+                val active = status == EmbeddedTtsStatus.READY
+                _state.update { current ->
+                    current.copy(
+                        sttStatus = status,
+                        isEmbeddedSttActive = active
+                    )
+                }
+            }
+        }
+    }
+
+    private fun computeIdleEngineLabel(state: VoiceUiState): String {
+        if (state.isSpeaking || state.isSynthesizingVoice) {
+            return state.activeEngineLabel
+        }
+        if (lastEngineMode == VoiceEngineMode.SYSTEM_TTS) {
+            return if (isSystemTtsInitialized) "Android System TTS Active" else "Initializing System TTS…"
+        }
+        return when {
+            state.embeddedStatus == EmbeddedTtsStatus.READY -> "Sherpa-ONNX (Kokoro + Zipformer)"
+            state.embeddedStatus == EmbeddedTtsStatus.PREPARING -> "Loading Kokoro INT8…"
+            state.isKokoroBundled && state.embeddedStatus != EmbeddedTtsStatus.FAILED_FALLBACK ->
+                "Sherpa-ONNX Ready"
+            isSystemTtsInitialized -> "System TTS Fallback"
+            else -> "Initializing Speech Engine…"
+        }
     }
 
     fun setOnUtteranceCompletedListener(listener: (() -> Unit)?) {
@@ -93,118 +188,56 @@ class NarcistosVoiceEngine(
 
     fun refreshTtsEngine() {
         if (isReleased) return
+        kokoroSynthesizer.verifyAssetsAsync()
+        sttRecognizer.verifyAssetsAsync()
         mainHandler.post {
             if (isReleased) return@post
             activeUtteranceId = null
+            isSystemTtsInitialized = false
             runCatching {
                 tts?.stop()
                 tts?.shutdown()
             }
             tts = null
             ttsVoiceObjects = emptyList()
-            _state.update {
-                it.copy(
-                    isTtsReady = false,
+            _state.update { current ->
+                val updated = current.copy(
+                    isTtsReady = current.isEmbeddedKokoroActive || current.isKokoroBundled,
                     isSpeaking = false,
-                    isSynthesizingVoice = false,
-                    activeEngineLabel = "Refreshing TTS Engine…"
+                    isSynthesizingVoice = false
                 )
+                updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
             }
-            initTextToSpeech()
+            initSystemTextToSpeech()
         }
     }
 
-    private fun detectInstalledTtsPackages(): Set<String> {
-        installedTtsPackagesProvider?.let { return it.invoke() }
-        val packages = mutableSetOf<String>()
-        runCatching {
-            val intent = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE)
-            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.packageManager.queryIntentServices(
-                    intent,
-                    PackageManager.ResolveInfoFlags.of(0L)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                appContext.packageManager.queryIntentServices(intent, 0)
-            }
-            resolved.forEach { info ->
-                info.serviceInfo?.packageName?.takeIf { it.isNotBlank() }?.let { packages += it }
-            }
-        }
-        runCatching {
-            tts?.engines?.forEach { engineInfo ->
-                engineInfo.name?.takeIf { it.isNotBlank() }?.let { packages += it }
-            }
-        }
-        return packages
-    }
-
-    private fun initTextToSpeech() {
-        val installedPackages = detectInstalledTtsPackages()
-        val marmaladeInstalled = MARMALADE_TTS_PACKAGE in installedPackages
-        _state.update { it.copy(isMarmaladeInstalled = marmaladeInstalled) }
-
-        if (marmaladeInstalled) {
-            bindTtsEngine(enginePackage = MARMALADE_TTS_PACKAGE, allowFallback = true)
-        } else {
-            bindTtsEngine(enginePackage = null, allowFallback = false)
-        }
-    }
-
-    private fun bindTtsEngine(enginePackage: String?, allowFallback: Boolean) {
-        val targetIsMarmalade = enginePackage == MARMALADE_TTS_PACKAGE
+    private fun initSystemTextToSpeech() {
         val listener = TextToSpeech.OnInitListener { status ->
             mainHandler.post {
                 if (isReleased) {
                     runCatching { tts?.shutdown() }
                     return@post
                 }
-
-                if (status == TextToSpeech.SUCCESS) {
-                    val engine = tts ?: return@post
-                    val detectedPackages = detectInstalledTtsPackages()
-                    val currentDefaultOrActive = runCatching { engine.defaultEngine }.getOrNull().orEmpty()
-                    val actualPackage = enginePackage ?: currentDefaultOrActive
-                    val isMarmalade = targetIsMarmalade || actualPackage == MARMALADE_TTS_PACKAGE
-
-                    configureInitializedEngine(
-                        engine = engine,
-                        enginePackage = actualPackage,
-                        isUsingMarmalade = isMarmalade,
-                        isMarmaladeInstalled = (MARMALADE_TTS_PACKAGE in detectedPackages) || isMarmalade
-                    )
-                } else if (allowFallback) {
-                    Log.w(TAG, "Marmalade TTS init failed (status=$status); falling back to system TTS.")
-                    runCatching { tts?.shutdown() }
-                    tts = null
-                    bindTtsEngine(enginePackage = null, allowFallback = false)
+                val engine = tts
+                if (status == TextToSpeech.SUCCESS && engine != null) {
+                    configureSystemTts(engine)
                 } else {
-                    Log.w(TAG, "TextToSpeech init failed with status=$status")
-                    _state.update {
-                        it.copy(
-                            isTtsReady = false,
-                            isUsingMarmalade = false,
-                            activeEngineLabel = "Speech Engine Unavailable"
+                    Log.w(TAG, "Android System TextToSpeech init failed with status=$status")
+                    isSystemTtsInitialized = false
+                    _state.update { current ->
+                        val updated = current.copy(
+                            isTtsReady = current.isEmbeddedKokoroActive || current.isKokoroBundled
                         )
+                        updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
                     }
                 }
             }
         }
-
-        tts = if (enginePackage != null) {
-            TextToSpeech(appContext, listener, enginePackage)
-        } else {
-            TextToSpeech(appContext, listener)
-        }
+        tts = TextToSpeech(appContext, listener)
     }
 
-    private fun configureInitializedEngine(
-        engine: TextToSpeech,
-        enginePackage: String,
-        isUsingMarmalade: Boolean,
-        isMarmaladeInstalled: Boolean
-    ) {
+    private fun configureSystemTts(engine: TextToSpeech) {
         engine.language = Locale.US
 
         val englishVoices = runCatching {
@@ -223,24 +256,17 @@ class NarcistosVoiceEngine(
             val regionCode = voice.locale.country.ifBlank { "US" }.uppercase(Locale.US)
             val accentName = accentLabelForCode(regionCode)
             val gender = inferGender(voice.name)
-            val modelFamily = inferMarmaladeModelFamily(voice.name, isUsingMarmalade)
             val genderLabel = when (gender) {
                 VoiceGender.MALE -> "Male"
                 VoiceGender.FEMALE -> "Female"
                 null -> "Voice"
             }
-            val modelPrefix = if (isUsingMarmalade && modelFamily != MarmaladeModelFamily.AUTO) {
-                "${modelFamily.badgeLabel} • "
-            } else {
-                ""
-            }
             val qualityTag = if (voice.quality >= Voice.QUALITY_HIGH) "HD" else "Std"
             VoiceOption(
                 name = voice.name,
-                displayLabel = "$modelPrefix$accentName $genderLabel #${index + 1} ($qualityTag)",
+                displayLabel = "$accentName $genderLabel #${index + 1} ($qualityTag)",
                 accentCode = regionCode,
                 genderHint = gender,
-                modelFamily = modelFamily,
                 isNetwork = voice.isNetworkConnectionRequired
             )
         }
@@ -248,25 +274,16 @@ class NarcistosVoiceEngine(
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 if (isReleased || utteranceId != activeUtteranceId) return
-                _state.update {
-                    it.copy(
-                        isSpeaking = true,
-                        isSynthesizingVoice = false
-                    )
-                }
+                _state.update { it.copy(isSpeaking = true, isSynthesizingVoice = false) }
             }
 
             override fun onDone(utteranceId: String?) {
                 mainHandler.post {
                     val isCurrent = !isReleased && utteranceId != null && utteranceId == activeUtteranceId
-                    if (isCurrent) {
-                        activeUtteranceId = null
-                    }
-                    _state.update {
-                        it.copy(
-                            isSpeaking = false,
-                            isSynthesizingVoice = false
-                        )
+                    if (isCurrent) activeUtteranceId = null
+                    _state.update { current ->
+                        val updated = current.copy(isSpeaking = false, isSynthesizingVoice = false)
+                        updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
                     }
                     if (isCurrent) {
                         onUtteranceCompletedCallback?.invoke()
@@ -276,14 +293,10 @@ class NarcistosVoiceEngine(
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
                 mainHandler.post {
-                    if (utteranceId == activeUtteranceId) {
-                        activeUtteranceId = null
-                    }
-                    _state.update {
-                        it.copy(
-                            isSpeaking = false,
-                            isSynthesizingVoice = false
-                        )
+                    if (utteranceId == activeUtteranceId) activeUtteranceId = null
+                    _state.update { current ->
+                        val updated = current.copy(isSpeaking = false, isSynthesizingVoice = false)
+                        updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
                     }
                 }
             }
@@ -291,60 +304,43 @@ class NarcistosVoiceEngine(
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
                 mainHandler.post {
-                    if (utteranceId == activeUtteranceId) {
-                        activeUtteranceId = null
-                    }
-                    _state.update {
-                        it.copy(
-                            isSpeaking = false,
-                            isSynthesizingVoice = false
-                        )
+                    if (utteranceId == activeUtteranceId) activeUtteranceId = null
+                    _state.update { current ->
+                        val updated = current.copy(isSpeaking = false, isSynthesizingVoice = false)
+                        updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
                     }
                 }
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
                 mainHandler.post {
-                    if (utteranceId == activeUtteranceId) {
-                        activeUtteranceId = null
-                    }
-                    _state.update {
-                        it.copy(
-                            isSpeaking = false,
-                            isSynthesizingVoice = false
-                        )
+                    if (utteranceId == activeUtteranceId) activeUtteranceId = null
+                    _state.update { current ->
+                        val updated = current.copy(isSpeaking = false, isSynthesizingVoice = false)
+                        updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
                     }
                 }
             }
         })
 
-        val baseEngineLabel = if (isUsingMarmalade) {
-            "Marmalade TTS Active"
-        } else {
-            "System TTS Fallback"
-        }
-
-        _state.update {
-            it.copy(
+        isSystemTtsInitialized = true
+        _state.update { current ->
+            val updated = current.copy(
                 isTtsReady = true,
-                isMarmaladeInstalled = isMarmaladeInstalled,
-                isUsingMarmalade = isUsingMarmalade,
-                activeEnginePackage = enginePackage,
-                availableVoices = voiceOptions,
-                activeEngineLabel = baseEngineLabel
+                availableVoices = voiceOptions
             )
+            updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
         }
     }
 
     fun bargeIn() {
         activeUtteranceId = null
+        kokoroSynthesizer.stop()
         mainHandler.post {
             runCatching { tts?.stop() }
-            _state.update {
-                it.copy(
-                    isSpeaking = false,
-                    isSynthesizingVoice = false
-                )
+            _state.update { current ->
+                val updated = current.copy(isSpeaking = false, isSynthesizingVoice = false)
+                updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
             }
         }
     }
@@ -353,34 +349,114 @@ class NarcistosVoiceEngine(
         text: String,
         presetId: String,
         preferredVoiceName: String?,
-        modelFamily: MarmaladeModelFamily = MarmaladeModelFamily.AUTO,
+        voiceEngineMode: VoiceEngineMode = VoiceEngineMode.SHERPA_PRIMARY,
         mode: NarcistosMode = NarcistosMode.ARENA_SPARRING,
         isExplicitTest: Boolean = false
     ) {
         if (isReleased) return
+        lastEngineMode = voiceEngineMode
         val cleanText = sanitizeForSpeech(text)
         if (cleanText.isEmpty()) return
 
         bargeIn()
 
         val preset = VoicePresets.byId(presetId)
-        val effectiveModel = if (modelFamily == MarmaladeModelFamily.AUTO) {
-            preset.marmaladeModel
-        } else {
-            modelFamily
+        val canTryEmbedded = voiceEngineMode == VoiceEngineMode.SHERPA_PRIMARY &&
+            kokoroSynthesizer.status.value != EmbeddedTtsStatus.FAILED_FALLBACK &&
+            preferredVoiceName.isNullOrBlank()
+
+        if (canTryEmbedded) {
+            val utteranceToken = UUID.randomUUID().toString()
+            activeUtteranceId = utteranceToken
+            val rate = computeEffectiveSpeechRate(preset, mode)
+            kokoroSynthesizer.speak(
+                text = cleanText,
+                speakerId = preset.kokoroSpeakerId,
+                speed = rate,
+                onSynthesisStart = {
+                    if (!isReleased && activeUtteranceId == utteranceToken) {
+                        _state.update {
+                            it.copy(
+                                isSynthesizingVoice = true,
+                                isSpeaking = false,
+                                voiceError = null,
+                                activeEngineLabel = "Kokoro INT8 • ${preset.label}"
+                            )
+                        }
+                    }
+                },
+                onAudioStart = {
+                    if (!isReleased && activeUtteranceId == utteranceToken) {
+                        _state.update {
+                            it.copy(
+                                isSynthesizingVoice = false,
+                                isSpeaking = true,
+                                isEmbeddedKokoroActive = true,
+                                voiceError = null,
+                                activeEngineLabel = "Kokoro INT8 • ${preset.label}"
+                            )
+                        }
+                    }
+                },
+                onComplete = {
+                    mainHandler.post {
+                        val isCurrent = !isReleased && activeUtteranceId == utteranceToken
+                        if (isCurrent) activeUtteranceId = null
+                        _state.update { current ->
+                            val updated = current.copy(isSpeaking = false, isSynthesizingVoice = false)
+                            updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
+                        }
+                        if (isCurrent) {
+                            onUtteranceCompletedCallback?.invoke()
+                        }
+                    }
+                },
+                onError = {
+                    mainHandler.post {
+                        if (!isReleased && activeUtteranceId == utteranceToken) {
+                            speakWithSystemTts(
+                                cleanText = cleanText,
+                                preset = preset,
+                                preferredVoiceName = preferredVoiceName,
+                                mode = mode,
+                                isExplicitTest = isExplicitTest
+                            )
+                        }
+                    }
+                }
+            )
+            return
         }
 
+        speakWithSystemTts(
+            cleanText = cleanText,
+            preset = preset,
+            preferredVoiceName = preferredVoiceName,
+            mode = mode,
+            isExplicitTest = isExplicitTest
+        )
+    }
+
+    private fun speakWithSystemTts(
+        cleanText: String,
+        preset: VoicePreset,
+        preferredVoiceName: String?,
+        mode: NarcistosMode,
+        isExplicitTest: Boolean
+    ) {
         mainHandler.post {
             val engine = tts
-            if (isReleased || engine == null || !_state.value.isTtsReady) {
-                if (isExplicitTest) {
-                    _state.update {
-                        it.copy(
-                            isSpeaking = false,
-                            isSynthesizingVoice = false,
-                            voiceError = "Text-to-speech engine is unavailable or still initializing on this device."
-                        )
-                    }
+            if (isReleased || engine == null || !isSystemTtsInitialized) {
+                _state.update {
+                    it.copy(
+                        isSpeaking = false,
+                        isSynthesizingVoice = false,
+                        voiceError = if (isExplicitTest) {
+                            "Text-to-speech engine is unavailable or still initializing on this device."
+                        } else {
+                            it.voiceError
+                        }
+                    )
                 }
                 return@post
             }
@@ -390,9 +466,7 @@ class NarcistosVoiceEngine(
 
             val targetVoice = resolveBestVoice(
                 preset = preset,
-                preferredVoiceName = preferredVoiceName,
-                targetModelFamily = effectiveModel,
-                isUsingMarmalade = _state.value.isUsingMarmalade
+                preferredVoiceName = preferredVoiceName
             )
             if (targetVoice != null) {
                 runCatching { engine.voice = targetVoice }
@@ -408,8 +482,8 @@ class NarcistosVoiceEngine(
                 runCatching { engine.language = locale }
             }
 
-            engine.setPitch(1.0f)
-            engine.setSpeechRate(1.0f)
+            engine.setPitch(computeEffectivePitch(preset))
+            engine.setSpeechRate(computeEffectiveSpeechRate(preset, mode))
 
             val maxInput = TextToSpeech.getMaxSpeechInputLength().coerceAtLeast(500)
             val boundedText = if (cleanText.length > maxInput) {
@@ -418,25 +492,22 @@ class NarcistosVoiceEngine(
                 cleanText
             }
 
-            val enginePrefix = if (_state.value.isUsingMarmalade) {
-                "Marmalade (${effectiveModel.badgeLabel})"
-            } else {
-                "System Fallback (${effectiveModel.badgeLabel})"
-            }
-
             val utteranceId = UUID.randomUUID().toString()
             activeUtteranceId = utteranceId
+            val speechParams = Bundle().apply {
+                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
+            }
 
             _state.update {
                 it.copy(
                     isSynthesizingVoice = false,
                     isSpeaking = true,
                     voiceError = null,
-                    activeEngineLabel = "$enginePrefix • ${preset.accentLabel}"
+                    activeEngineLabel = "System TTS • ${preset.accentLabel}"
                 )
             }
 
-            val result = engine.speak(boundedText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            val result = engine.speak(boundedText, TextToSpeech.QUEUE_FLUSH, speechParams, utteranceId)
             if (result != TextToSpeech.SUCCESS) {
                 activeUtteranceId = null
                 _state.update {
@@ -455,60 +526,176 @@ class NarcistosVoiceEngine(
         bargeIn()
         mainHandler.post {
             if (isReleased) return@post
-            val recognitionAvailable = speechRecognitionAvailabilityProvider?.invoke()
-                ?: SpeechRecognizer.isRecognitionAvailable(appContext)
-            if (!recognitionAvailable) {
+            onFinalResultCallback = onFinalResult
+
+            val canTryEmbeddedStt = sttRecognizer.status.value != EmbeddedTtsStatus.FAILED_FALLBACK &&
+                (sttRecognizer.hasBundledAssets.value || sttRecognizer.status.value == EmbeddedTtsStatus.UNINITIALIZED)
+
+            if (canTryEmbeddedStt) {
+                listeningWithEmbeddedStt = true
                 _state.update {
                     it.copy(
-                        isSpeechRecognitionAvailable = false,
-                        voiceError = "Speech recognition service is unavailable on this device."
+                        isListening = true,
+                        partialTranscript = "",
+                        voiceError = null,
+                        activeEngineLabel = "Zipformer STT • Listening…"
                     )
                 }
+                sttRecognizer.startListening(
+                    onReady = {
+                        mainHandler.post {
+                            if (!isReleased && listeningWithEmbeddedStt) {
+                                _state.update {
+                                    it.copy(
+                                        isListening = true,
+                                        isEmbeddedSttActive = true,
+                                        partialTranscript = "",
+                                        voiceError = null,
+                                        activeEngineLabel = "Zipformer STT • Listening…"
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onPartial = { partial ->
+                        mainHandler.post {
+                            if (!isReleased && listeningWithEmbeddedStt) {
+                                _state.update { it.copy(partialTranscript = partial) }
+                            }
+                        }
+                    },
+                    onFinal = { finalText ->
+                        mainHandler.post {
+                            listeningWithEmbeddedStt = false
+                            _state.update { current ->
+                                val updated = current.copy(isListening = false, partialTranscript = "")
+                                updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
+                            }
+                            if (!isReleased && finalText.isNotBlank()) {
+                                onFinalResultCallback?.invoke(finalText)
+                            }
+                        }
+                    },
+                    onTimeout = {
+                        mainHandler.post {
+                            listeningWithEmbeddedStt = false
+                            _state.update { current ->
+                                val updated = current.copy(isListening = false, partialTranscript = "")
+                                updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
+                            }
+                            onListeningTimeoutCallback?.invoke(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                        }
+                    },
+                    onError = { error ->
+                        mainHandler.post {
+                            listeningWithEmbeddedStt = false
+                            if (isReleased) return@post
+                            if (error is SecurityException) {
+                                _state.update { current ->
+                                    val updated = current.copy(
+                                        isListening = false,
+                                        partialTranscript = "",
+                                        voiceError = "Microphone permission denied."
+                                    )
+                                    updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
+                                }
+                            } else {
+                                Log.w(TAG, "Embedded Zipformer STT failed; switching to System SpeechRecognizer.", error)
+                                startAndroidSpeechRecognizer(onFinalResult)
+                            }
+                        }
+                    }
+                )
                 return@post
             }
 
-            onFinalResultCallback = onFinalResult
-            ensureSpeechRecognizer()
+            startAndroidSpeechRecognizer(onFinalResult)
+        }
+    }
 
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+    private fun startAndroidSpeechRecognizer(onFinalResult: (String) -> Unit) {
+        val recognitionAvailable = speechRecognitionAvailabilityProvider?.invoke()
+            ?: SpeechRecognizer.isRecognitionAvailable(appContext)
+        if (!recognitionAvailable) {
+            _state.update { current ->
+                val updated = current.copy(
+                    isListening = false,
+                    isSpeechRecognitionAvailable = false,
+                    voiceError = "Speech recognition service is unavailable on this device."
                 )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
             }
+            return
+        }
 
+        listeningWithEmbeddedStt = false
+        onFinalResultCallback = onFinalResult
+        ensureSpeechRecognizer()
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+
+        _state.update {
+            it.copy(
+                isListening = true,
+                partialTranscript = "",
+                voiceError = null
+            )
+        }
+        runCatching {
+            speechRecognizer?.startListening(intent)
+        }.onFailure { error ->
+            Log.e(TAG, "Failed to start Android SpeechRecognizer", error)
+            resetSpeechRecognizer()
             _state.update {
                 it.copy(
-                    isListening = true,
-                    partialTranscript = "",
-                    voiceError = null
+                    isListening = false,
+                    voiceError = error.localizedMessage ?: "Unable to start microphone."
                 )
-            }
-            runCatching {
-                speechRecognizer?.startListening(intent)
-            }.onFailure { error ->
-                Log.e(TAG, "Failed to start listening", error)
-                resetSpeechRecognizer()
-                _state.update {
-                    it.copy(
-                        isListening = false,
-                        voiceError = error.localizedMessage ?: "Unable to start microphone."
-                    )
-                }
             }
         }
     }
 
+    /**
+     * Stops active recording and commits any recognized partial utterance.
+     */
     fun stopListening() {
         mainHandler.post {
-            val stopped = runCatching { speechRecognizer?.stopListening() }
-            if (stopped.isFailure) {
-                resetSpeechRecognizer()
+            if (listeningWithEmbeddedStt) {
+                listeningWithEmbeddedStt = false
+                sttRecognizer.stopAndCommit()
+            } else {
+                val stopped = runCatching { speechRecognizer?.stopListening() }
+                if (stopped.isFailure) {
+                    resetSpeechRecognizer()
+                }
             }
-            _state.update { it.copy(isListening = false, partialTranscript = "") }
+            _state.update { current ->
+                val updated = current.copy(isListening = false, partialTranscript = "")
+                updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
+            }
+        }
+    }
+
+    /**
+     * Cancels active recording immediately without committing any partial transcript.
+     */
+    fun cancelListening() {
+        listeningWithEmbeddedStt = false
+        sttRecognizer.cancel()
+        mainHandler.post {
+            resetSpeechRecognizer()
+            _state.update { current ->
+                val updated = current.copy(isListening = false, partialTranscript = "")
+                updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
+            }
         }
     }
 
@@ -560,12 +747,13 @@ class NarcistosVoiceEngine(
                         SpeechRecognizer.ERROR_CLIENT -> null
                         else -> "Voice recognition failed (code $error)."
                     }
-                    _state.update {
-                        it.copy(
+                    _state.update { current ->
+                        val updated = current.copy(
                             isListening = false,
                             partialTranscript = "",
                             voiceError = message
                         )
+                        updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
                     }
                     if (error == SpeechRecognizer.ERROR_NO_MATCH ||
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
@@ -580,11 +768,9 @@ class NarcistosVoiceEngine(
                         ?.firstOrNull()
                         ?.trim()
                         .orEmpty()
-                    _state.update {
-                        it.copy(
-                            isListening = false,
-                            partialTranscript = ""
-                        )
+                    _state.update { current ->
+                        val updated = current.copy(isListening = false, partialTranscript = "")
+                        updated.copy(activeEngineLabel = computeIdleEngineLabel(updated))
                     }
                     if (text.isNotEmpty()) {
                         onFinalResultCallback?.invoke(text)
@@ -626,10 +812,15 @@ class NarcistosVoiceEngine(
 
     fun release() {
         isReleased = true
+        isSystemTtsInitialized = false
+        listeningWithEmbeddedStt = false
         activeUtteranceId = null
         onUtteranceCompletedCallback = null
         onListeningTimeoutCallback = null
         onFinalResultCallback = null
+        kokoroSynthesizer.release()
+        sttRecognizer.release()
+        engineScope.cancel()
         mainHandler.post {
             resetSpeechRecognizer()
             runCatching {
@@ -642,7 +833,9 @@ class NarcistosVoiceEngine(
                     isListening = false,
                     isSpeaking = false,
                     isSynthesizingVoice = false,
-                    isTtsReady = false
+                    isTtsReady = false,
+                    isEmbeddedKokoroActive = false,
+                    isEmbeddedSttActive = false
                 )
             }
         }
@@ -650,7 +843,6 @@ class NarcistosVoiceEngine(
 
     companion object {
         private const val TAG = "CynicalSageVoiceEngine"
-        const val MARMALADE_TTS_PACKAGE = "app.marmalade.tts"
 
         fun openSystemTtsSettings(context: Context) {
             val ttsSettingsIntent = Intent("com.android.settings.TTS_SETTINGS").apply {
@@ -671,30 +863,24 @@ class NarcistosVoiceEngine(
             }
         }
 
-        internal fun inferMarmaladeModelFamily(
-            voiceName: String,
-            isMarmaladeEngine: Boolean = true
-        ): MarmaladeModelFamily {
-            val lower = voiceName.lowercase(Locale.US)
-            return when {
-                "kitten" in lower || "nano" in lower -> MarmaladeModelFamily.KITTEN_NANO
-                "pocket" in lower || "alba" in lower || "kyutai" in lower -> MarmaladeModelFamily.POCKET_TTS
-                "kokoro" in lower ||
-                    lower.startsWith("af_") ||
-                    lower.startsWith("am_") ||
-                    lower.startsWith("bf_") ||
-                    lower.startsWith("bm_") ||
-                    lower.contains("_kokoro") -> MarmaladeModelFamily.KOKORO_TTS
-                isMarmaladeEngine -> MarmaladeModelFamily.KOKORO_TTS
-                else -> MarmaladeModelFamily.AUTO
+        internal fun computeEffectivePitch(preset: VoicePreset): Float =
+            preset.basePitch.coerceIn(0.65f, 1.45f)
+
+        internal fun computeEffectiveSpeechRate(
+            preset: VoicePreset,
+            mode: NarcistosMode
+        ): Float {
+            val modeDelta = when (mode) {
+                NarcistosMode.STUDY_GUIDE -> -0.03f
+                NarcistosMode.ARENA_SPARRING -> 0.02f
+                NarcistosMode.PERSONAL_ASSISTANT -> 0.0f
             }
+            return (preset.baseSpeechRate + modeDelta).coerceIn(0.75f, 1.35f)
         }
 
         internal fun resolveBestVoice(
             preset: VoicePreset,
             preferredVoiceName: String?,
-            targetModelFamily: MarmaladeModelFamily,
-            isUsingMarmalade: Boolean,
             candidates: List<Voice>
         ): Voice? {
             if (!preferredVoiceName.isNullOrBlank()) {
@@ -707,9 +893,7 @@ class NarcistosVoiceEngine(
                     voiceName = voice.name,
                     countryCode = voice.locale.country.uppercase(Locale.US),
                     quality = voice.quality,
-                    preset = preset,
-                    targetModelFamily = targetModelFamily,
-                    isUsingMarmalade = isUsingMarmalade
+                    preset = preset
                 )
             }
         }
@@ -718,22 +902,16 @@ class NarcistosVoiceEngine(
             voiceName: String,
             countryCode: String,
             quality: Int,
-            preset: VoicePreset,
-            targetModelFamily: MarmaladeModelFamily,
-            isUsingMarmalade: Boolean
+            preset: VoicePreset
         ): Int {
             var score = 0
             val lowerName = voiceName.lowercase(Locale.US)
-            val voiceFamily = inferMarmaladeModelFamily(voiceName, isUsingMarmalade)
-            if (targetModelFamily != MarmaladeModelFamily.AUTO && voiceFamily == targetModelFamily) {
+            if (lowerName.contains(preset.speakerHint.lowercase(Locale.US))) {
                 score += 25
             }
-            if (lowerName.contains(preset.marmaladeVoiceHint.lowercase(Locale.US))) {
-                score += 20
-            }
-            if (countryCode == preset.accentCode) score += 12
+            if (countryCode == preset.accentCode) score += 15
             val guessedGender = inferGender(voiceName)
-            if (guessedGender == preset.gender) score += 10
+            if (guessedGender == preset.gender) score += 12
             if (quality >= Voice.QUALITY_VERY_HIGH) score += 5
             else if (quality >= Voice.QUALITY_HIGH) score += 3
             return score
@@ -745,18 +923,17 @@ class NarcistosVoiceEngine(
                 lower.contains("female") ||
                     lower.contains("-f-") ||
                     lower.contains("_f_") ||
+                    lower.endsWith("_f") ||
+                    lower.endsWith("-f") ||
                     lower.startsWith("af_") ||
                     lower.startsWith("bf_") ||
-                    lower.contains("alba") ||
-                    lower.contains("heart") ||
                     lower.contains("emma") ||
                     lower.contains("bella") ||
+                    lower.contains("sarah") ||
+                    lower.contains("isabella") ||
                     lower.contains("samantha") ||
                     lower.contains("karen") ||
                     lower.contains("serena") ||
-                    lower.contains("fiona") ||
-                    lower.contains("moira") ||
-                    lower.contains("tessa") ||
                     lower.contains("iob") ||
                     lower.contains("sfb") ||
                     lower.contains("tpf") ||
@@ -766,16 +943,17 @@ class NarcistosVoiceEngine(
                 lower.contains("male") ||
                     lower.contains("-m-") ||
                     lower.contains("_m_") ||
+                    lower.endsWith("_m") ||
+                    lower.endsWith("-m") ||
                     lower.startsWith("am_") ||
                     lower.startsWith("bm_") ||
                     lower.contains("george") ||
+                    lower.contains("lewis") ||
                     lower.contains("adam") ||
-                    lower.contains("orion") ||
+                    lower.contains("michael") ||
                     lower.contains("daniel") ||
                     lower.contains("arthur") ||
                     lower.contains("oliver") ||
-                    lower.contains("alex") ||
-                    lower.contains("rishi") ||
                     lower.contains("iol") ||
                     lower.contains("rjs") ||
                     lower.contains("iom") ||
@@ -790,14 +968,10 @@ class NarcistosVoiceEngine(
 
     private fun resolveBestVoice(
         preset: VoicePreset,
-        preferredVoiceName: String?,
-        targetModelFamily: MarmaladeModelFamily,
-        isUsingMarmalade: Boolean
+        preferredVoiceName: String?
     ): Voice? = resolveBestVoice(
         preset = preset,
         preferredVoiceName = preferredVoiceName,
-        targetModelFamily = targetModelFamily,
-        isUsingMarmalade = isUsingMarmalade,
         candidates = ttsVoiceObjects
     )
 }

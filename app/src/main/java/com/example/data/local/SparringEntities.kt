@@ -13,6 +13,7 @@ enum class MessageRole {
 @Entity(tableName = "messages")
 data class MessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val sessionId: String = "active_session",
     val role: String,
     val content: String,
     val judoTechnique: String? = null,
@@ -29,6 +30,27 @@ data class MessageEntity(
     val parsedFallacies: List<String>
         get() = runCatching {
             val array = JSONArray(fallaciesJson)
+            List(array.length()) { index -> array.getString(index) }
+        }.getOrDefault(emptyList())
+}
+
+@Entity(tableName = "debate_sessions")
+data class DebateSessionEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val archetype: String = "DIOGENES",
+    val mode: String = "ARENA_SPARRING",
+    val messageCount: Int = 0,
+    val fallacyCount: Int = 0,
+    val fallaciesSummaryJson: String = "[]",
+    val lastMessagePreview: String = "",
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val isActive: Boolean = true
+) {
+    val parsedFallaciesSummary: List<String>
+        get() = runCatching {
+            val array = JSONArray(fallaciesSummaryJson)
             List(array.length()) { index -> array.getString(index) }
         }.getOrDefault(emptyList())
 }

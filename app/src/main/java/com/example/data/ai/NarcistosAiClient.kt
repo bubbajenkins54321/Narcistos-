@@ -24,6 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -33,8 +34,9 @@ import kotlin.coroutines.resume
 class NarcistosAiClient(
     private val proxyEndpointUrlProvider: (() -> String?)? = null,
     private val appCheckTokenProvider: (suspend () -> String?)? = null,
-    private val edenAiCaller: (suspend (String) -> String?)? = null,
+    private val groqCaller: (suspend (String) -> String?)? = null,
     private val openRouterCaller: (suspend (String) -> String?)? = null,
+    private val edenAiCaller: (suspend (String) -> String?)? = null,
     private val geminiCaller: (suspend (String) -> String?)? = null,
     private val duelAiCaller: (suspend (String) -> String?)? = null
 ) {
@@ -142,7 +144,8 @@ class NarcistosAiClient(
         turnsAtLevel: Int,
         personalityDial: Int,
         mode: NarcistosMode,
-        unfilteredLanguage: Boolean
+        unfilteredLanguage: Boolean,
+        archetype: PhilosophicalArchetype = PhilosophicalArchetype.DIOGENES
     ): NarcistosTurnResult {
         val dialProfile = DialProfiles.forLevel(personalityDial)
         val historyBlock = recentHistory.takeLast(10).joinToString(separator = "\n") { msg ->
@@ -159,6 +162,8 @@ class NarcistosAiClient(
         val promptText = buildString {
             appendLine("[SESSION TELEMETRY]")
             appendLine("ACTIVE_MODE: ${mode.name} (${mode.title} — ${mode.description})")
+            appendLine("PHILOSOPHICAL_ARCHETYPE: ${archetype.title} (${archetype.tagline})")
+            appendLine("ARCHETYPE_DIRECTIVE: ${archetype.promptDirective}")
             appendLine("PERSONALITY_DIAL: ${dialProfile.level}/10 (${dialProfile.title} — ${dialProfile.summary})")
             appendLine("LANGUAGE_POLICY: $languageDirective")
             appendLine("CURRENT_SAGE_RULES_LEVEL: $currentArenaLevel/10")
@@ -172,7 +177,7 @@ class NarcistosAiClient(
             appendLine("[LATEST INPUT FROM CHALLENGER]")
             appendLine(userMessage)
             appendLine()
-            append("Respond in the active mode as Cynical Sage, apply Word Judo or study/assistant rigor, adjust arena_delta, and return strictly valid JSON matching the requested schema keys (arena_delta, definite_redirect, detected_fallacies, is_repetition, judo_technique, steelman, reply).")
+            append("Respond in the active mode as Cynical Sage embodying ${archetype.title}, apply Word Judo or study/assistant rigor, adjust arena_delta, and return strictly valid JSON matching the requested schema keys (arena_delta, definite_redirect, detected_fallacies, is_repetition, judo_technique, steelman, reply).")
         }
 
         return runProviderCascade(
@@ -218,7 +223,7 @@ class NarcistosAiClient(
                 overrideCaller.invoke(promptText)
             }
             if (!overrideRaw.isNullOrBlank()) {
-                return parseDuelTurnResult(overrideRaw)
+                return parseDuelTurnResult(overrideRaw, "DuelOverride")
             }
         }
 
@@ -236,57 +241,97 @@ class NarcistosAiClient(
         systemInstruction: String,
         primaryGeminiModel: () -> GenerativeModel,
         fallbackGeminiModel: () -> GenerativeModel,
-        parser: (String) -> T
+        parser: (String, String) -> T
     ): T {
-        // 1. Primary provider: EdenAI via secure App Check backend proxy
-        try {
-            val edenRaw = withTimeout(PRIMARY_PROXY_TIMEOUT_MS) {
-                edenAiCaller?.invoke(promptText)
-                    ?: callBackendProxy(
-                        provider = "edenai",
-                        systemInstruction = systemInstruction,
-                        prompt = promptText
-                    )
-            }
-            if (!edenRaw.isNullOrBlank()) {
-                return parser(edenRaw)
-            }
-        } catch (e: CancellationException) {
-            if (e is TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "EdenAI proxy timed out, falling back to OpenRouter", e)
-            } else {
-                throw e
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "EdenAI primary evaluation failed, falling back to OpenRouter", e)
+        val canUseProxy = resolveProxyUrl() != null
+        val prefetchedAppCheckToken = if (canUseProxy && (groqCaller == null || openRouterCaller == null || edenAiCaller == null)) {
+            fetchAppCheckToken()
+        } else {
+            null
         }
 
-        // 2. Secondary fallback: OpenRouter via secure App Check backend proxy
-        try {
-            val openRouterRaw = withTimeout(PRIMARY_PROXY_TIMEOUT_MS) {
-                openRouterCaller?.invoke(promptText)
-                    ?: callBackendProxy(
-                        provider = "openrouter",
-                        systemInstruction = systemInstruction,
-                        prompt = promptText
-                    )
+        // Tier 1: Groq API via App Check-verified Cloud Proxy (High throughput, fast free-tier RPS)
+        if (groqCaller != null || !prefetchedAppCheckToken.isNullOrBlank()) {
+            try {
+                val groqRaw = withTimeout(GROQ_TIMEOUT_MS) {
+                    groqCaller?.invoke(promptText)
+                        ?: callBackendProxy(
+                            provider = "groq",
+                            systemInstruction = systemInstruction,
+                            prompt = promptText,
+                            preFetchedToken = prefetchedAppCheckToken
+                        )
+                }
+                if (!groqRaw.isNullOrBlank()) {
+                    return parser(groqRaw, "Groq")
+                }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "Groq Tier 1 timed out after ${GROQ_TIMEOUT_MS}ms, falling back to OpenRouter", e)
+                } else {
+                    throw e
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Groq Tier 1 failed, falling back to OpenRouter", e)
             }
-            if (!openRouterRaw.isNullOrBlank()) {
-                return parser(openRouterRaw)
-            }
-        } catch (e: CancellationException) {
-            if (e is TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "OpenRouter proxy timed out, falling back to Gemini", e)
-            } else {
-                throw e
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "OpenRouter fallback evaluation failed, falling back to Gemini", e)
         }
 
-        // 3. Tertiary fallback: Gemini via keyless Firebase AI Logic (App Check)
+        // Tier 2: OpenRouter API via App Check-verified Cloud Proxy (Aggregated free/budget models)
+        if (openRouterCaller != null || !prefetchedAppCheckToken.isNullOrBlank()) {
+            try {
+                val openRouterRaw = withTimeout(OPENROUTER_TIMEOUT_MS) {
+                    openRouterCaller?.invoke(promptText)
+                        ?: callBackendProxy(
+                            provider = "openrouter",
+                            systemInstruction = systemInstruction,
+                            prompt = promptText,
+                            preFetchedToken = prefetchedAppCheckToken
+                        )
+                }
+                if (!openRouterRaw.isNullOrBlank()) {
+                    return parser(openRouterRaw, "OpenRouter")
+                }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "OpenRouter Tier 2 timed out after ${OPENROUTER_TIMEOUT_MS}ms, falling back to Gemini", e)
+                } else {
+                    throw e
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "OpenRouter Tier 2 failed, falling back to Gemini", e)
+            }
+        }
+
+        // Tier 3: Secure Cloud Function Backend Proxy (EdenAI / fallback)
+        if (edenAiCaller != null || !prefetchedAppCheckToken.isNullOrBlank()) {
+            try {
+                val proxyRaw = withTimeout(PRIMARY_PROXY_TIMEOUT_MS) {
+                    edenAiCaller?.invoke(promptText)
+                        ?: callBackendProxy(
+                            provider = "edenai",
+                            systemInstruction = systemInstruction,
+                            prompt = promptText,
+                            preFetchedToken = prefetchedAppCheckToken
+                        )
+                }
+                if (!proxyRaw.isNullOrBlank()) {
+                    return parser(proxyRaw, "Cloud Proxy")
+                }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "Backend proxy timed out, falling back to Gemini", e)
+                } else {
+                    throw e
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Backend proxy failed, falling back to Gemini", e)
+            }
+        }
+
+        // Tier 4: Gemini via keyless Firebase AI Logic (App Check)
         return try {
             val geminiRaw: String? = if (geminiCaller != null) {
                 withTimeout(GEMINI_FALLBACK_TIMEOUT_MS) { geminiCaller.invoke(promptText) }
@@ -299,15 +344,15 @@ class NarcistosAiClient(
             }
 
             val finalJsonText = geminiRaw?.takeIf { it.isNotBlank() }
-                ?: throw IllegalStateException("EdenAI, OpenRouter, and Gemini fallback all returned empty responses.")
-            parser(finalJsonText)
+                ?: throw IllegalStateException("Groq, OpenRouter, and Gemini fallback all returned empty responses.")
+            parser(finalJsonText, "Gemini")
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Gemini 3rd fallback timed out", e)
+            Log.e(TAG, "Gemini fallback timed out", e)
             throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Gemini 3rd fallback model also failed", e)
+            Log.e(TAG, "Gemini fallback model also failed", e)
             throw e
         }
     }
@@ -366,10 +411,11 @@ class NarcistosAiClient(
     private suspend fun callBackendProxy(
         provider: String,
         systemInstruction: String,
-        prompt: String
+        prompt: String,
+        preFetchedToken: String? = null
     ): String? {
         val proxyUrl = resolveProxyUrl() ?: return null
-        val appCheckToken = fetchAppCheckToken()
+        val appCheckToken = preFetchedToken ?: fetchAppCheckToken()
         if (appCheckToken.isNullOrBlank()) {
             Log.i(TAG, "App Check token unavailable for $provider proxy; falling back.")
             return null
@@ -467,7 +513,7 @@ class NarcistosAiClient(
         return JSONObject(cleanText)
     }
 
-    private fun parseTurnResult(rawJson: String): NarcistosTurnResult {
+    private fun parseTurnResult(rawJson: String, provider: String = "Gemini"): NarcistosTurnResult {
         val json = sanitizeJsonObject(rawJson)
         val delta = json.optInt("arena_delta", 0).coerceIn(-2, 3)
         val definiteRedirect = json.optBoolean("definite_redirect", false)
@@ -497,11 +543,12 @@ class NarcistosAiClient(
             isRepetition = isRepetition,
             judoTechnique = judoTechnique,
             steelman = steelman,
-            reply = reply
+            reply = reply,
+            gatewayProvider = provider
         )
     }
 
-    private fun parseDuelTurnResult(rawJson: String): DuelTurnEvaluation {
+    private fun parseDuelTurnResult(rawJson: String, provider: String = "Gemini"): DuelTurnEvaluation {
         val json = sanitizeJsonObject(rawJson)
         val userScoreDelta = json.optInt("user_score_delta", 6).coerceIn(1, 10)
         val opponentScoreDelta = json.optInt("opponent_score_delta", 6).coerceIn(1, 10)
@@ -521,6 +568,9 @@ class NarcistosAiClient(
 
     companion object {
         private const val TAG = "NarcistosAiClient"
+        private const val GROQ_TIMEOUT_MS = 14_000L
+        private const val OPENROUTER_TIMEOUT_MS = 18_000L
+
         private const val PROXY_REGION = "us-west2"
         private const val PROXY_FUNCTION_NAME = "narcistosAiProxy"
         private const val PRIMARY_GEMINI_MODEL = "gemini-4-hydrogen"

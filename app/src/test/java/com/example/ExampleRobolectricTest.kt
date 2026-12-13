@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ai.ArenaBehavioralHealth
@@ -179,16 +180,30 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `voice presets configure distinct Marmalade neural models across genders and accents`() {
-        val presets = com.example.data.ai.VoicePresets.all
-        assertTrue(presets.any { it.gender == com.example.data.ai.VoiceGender.MALE })
-        assertTrue(presets.any { it.gender == com.example.data.ai.VoiceGender.FEMALE })
-        assertTrue(presets.map { it.accentCode }.distinct().size >= 5)
-        assertEquals(presets.size, presets.map { it.marmaladeVoiceHint }.distinct().size)
-        assertTrue(presets.any { it.marmaladeModel == com.example.data.ai.MarmaladeModelFamily.KITTEN_NANO })
-        assertTrue(presets.any { it.marmaladeModel == com.example.data.ai.MarmaladeModelFamily.KOKORO_TTS })
-        assertTrue(presets.any { it.marmaladeModel == com.example.data.ai.MarmaladeModelFamily.POCKET_TTS })
-        assertTrue(presets.all { it.marmaladeVoiceHint.isNotBlank() && it.styleDirection.isNotBlank() })
+    fun `voice presets configure 4 male and 4 female Kokoro models across distinct styles`() {
+        val males = com.example.data.ai.VoicePresets.maleVoices
+        val females = com.example.data.ai.VoicePresets.femaleVoices
+        val all = com.example.data.ai.VoicePresets.all
+
+        assertEquals(4, males.size)
+        assertEquals(4, females.size)
+        assertEquals(8, all.size)
+
+        // Distinct accent labels & GB/US accents across 4 male and 4 female voices
+        assertEquals(4, males.map { it.accentLabel }.distinct().size)
+        assertEquals(4, females.map { it.accentLabel }.distinct().size)
+        assertEquals(setOf("GB", "US"), males.map { it.accentCode }.toSet())
+        assertEquals(setOf("GB", "US"), females.map { it.accentCode }.toSet())
+
+        // 8 distinct Kokoro speaker IDs and speaker hints matching kokoro-int8-en-v0_19
+        assertEquals(setOf(9, 10, 5, 6), males.map { it.kokoroSpeakerId }.toSet())
+        assertEquals(setOf(7, 8, 1, 3), females.map { it.kokoroSpeakerId }.toSet())
+        assertEquals(8, all.map { it.speakerHint }.distinct().size)
+
+        // Distinct pitch & rate calibration for System TTS fallback differentiation
+        assertTrue(males.all { it.basePitch < 1.0f && it.styleDirection.isNotBlank() })
+        assertTrue(females.all { it.basePitch > 1.0f && it.styleDirection.isNotBlank() })
+        assertEquals(8, all.map { it.basePitch }.distinct().size)
     }
 
     @Test
@@ -359,7 +374,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `ai client routes EdenAI first, OpenRouter second, and Gemini third on failures`() = runTest {
+    fun `ai client routes Groq first, OpenRouter second, and Gemini third on failures`() = runTest {
         val validJson = { reply: String ->
             """
             {
@@ -374,10 +389,10 @@ class ExampleRobolectricTest {
             """.trimIndent()
         }
 
-        // 1. EdenAI primary succeeds -> skips OpenRouter & Gemini
+        // 1. Groq primary succeeds -> skips OpenRouter & Gemini
         val callsPrimary = mutableListOf<String>()
         val primaryClient = NarcistosAiClient(
-            edenAiCaller = { callsPrimary += "edenai"; validJson("From EdenAI") },
+            groqCaller = { callsPrimary += "groq"; validJson("From Groq") },
             openRouterCaller = { callsPrimary += "openrouter"; validJson("From OpenRouter") },
             geminiCaller = { callsPrimary += "gemini"; validJson("From Gemini") }
         )
@@ -390,13 +405,14 @@ class ExampleRobolectricTest {
             mode = NarcistosMode.ARENA_SPARRING,
             unfilteredLanguage = false
         )
-        assertEquals("From EdenAI", primaryResult.reply)
-        assertEquals(listOf("edenai"), callsPrimary)
+        assertEquals("From Groq", primaryResult.reply)
+        assertEquals("Groq", primaryResult.gatewayProvider)
+        assertEquals(listOf("groq"), callsPrimary)
 
-        // 2. EdenAI fails -> OpenRouter 2nd fallback succeeds -> skips Gemini
+        // 2. Groq fails -> OpenRouter 2nd fallback succeeds -> skips Gemini
         val callsSecond = mutableListOf<String>()
         val secondClient = NarcistosAiClient(
-            edenAiCaller = { callsSecond += "edenai"; error("EdenAI unavailable") },
+            groqCaller = { callsSecond += "groq"; error("Groq rate limit") },
             openRouterCaller = { callsSecond += "openrouter"; validJson("From OpenRouter") },
             geminiCaller = { callsSecond += "gemini"; validJson("From Gemini") }
         )
@@ -410,13 +426,15 @@ class ExampleRobolectricTest {
             unfilteredLanguage = false
         )
         assertEquals("From OpenRouter", secondResult.reply)
-        assertEquals(listOf("edenai", "openrouter"), callsSecond)
+        assertEquals("OpenRouter", secondResult.gatewayProvider)
+        assertEquals(listOf("groq", "openrouter"), callsSecond)
 
-        // 3. EdenAI returns null and OpenRouter returns malformed JSON -> Gemini 3rd fallback succeeds
+        // 3. Groq returns null and OpenRouter returns malformed JSON -> Gemini fallback succeeds
         val callsThird = mutableListOf<String>()
         val thirdClient = NarcistosAiClient(
-            edenAiCaller = { callsThird += "edenai"; null },
+            groqCaller = { callsThird += "groq"; null },
             openRouterCaller = { callsThird += "openrouter"; "not valid json" },
+            edenAiCaller = { callsThird += "proxy"; null },
             geminiCaller = { callsThird += "gemini"; validJson("From Gemini") }
         )
         val thirdResult = thirdClient.evaluateTurn(
@@ -429,7 +447,8 @@ class ExampleRobolectricTest {
             unfilteredLanguage = false
         )
         assertEquals("From Gemini", thirdResult.reply)
-        assertEquals(listOf("edenai", "openrouter", "gemini"), callsThird)
+        assertEquals("Gemini", thirdResult.gatewayProvider)
+        assertEquals(listOf("groq", "openrouter", "proxy", "gemini"), callsThird)
     }
 
     @Test
@@ -608,7 +627,7 @@ class ExampleRobolectricTest {
 
         val calls = mutableListOf<String>()
         val client = NarcistosAiClient(
-            edenAiCaller = { calls += "edenai"; error("EdenAI temporary failure") },
+            groqCaller = { calls += "groq"; error("Groq temporary failure") },
             openRouterCaller = { calls += "openrouter"; validDuelJson },
             geminiCaller = { calls += "gemini"; validDuelJson }
         )
@@ -629,7 +648,7 @@ class ExampleRobolectricTest {
         assertEquals(7, result.opponentScoreDelta)
         assertEquals("Premise Inversion", result.judoFeedback)
         assertTrue(result.rebuttal.contains("Stoic defense"))
-        assertEquals(listOf("edenai", "openrouter"), calls)
+        assertEquals(listOf("groq", "openrouter"), calls)
     }
 
     @Test
@@ -681,61 +700,70 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `marmalade tts model scoring and engine detection distinguish Kitten, Kokoro, and Pocket`() {
-        val installedEngine = com.example.voice.NarcistosVoiceEngine(
+    fun `sherpa voice engine scoring, pitch calibration, and lazy startup verify safely`() {
+        val engine = com.example.voice.NarcistosVoiceEngine(
             context = context,
-            installedTtsPackagesProvider = { setOf(com.example.voice.NarcistosVoiceEngine.MARMALADE_TTS_PACKAGE) }
+            kokoroAssetPresenceProvider = { true },
+            sttAssetPresenceProvider = { true }
         )
-        assertTrue(installedEngine.state.value.isMarmaladeInstalled)
-        installedEngine.release()
-
-        val fallbackEngine = com.example.voice.NarcistosVoiceEngine(
-            context = context,
-            installedTtsPackagesProvider = { setOf("com.google.android.tts") }
-        )
-        assertFalse(fallbackEngine.state.value.isMarmaladeInstalled)
-        assertFalse(fallbackEngine.state.value.isUsingMarmalade)
-        fallbackEngine.release()
+        val readyDeadline = System.currentTimeMillis() + 1_500L
+        while (System.currentTimeMillis() < readyDeadline) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            if (engine.state.value.isKokoroBundled && engine.state.value.isSttBundled) break
+            Thread.sleep(15)
+        }
+        assertTrue(engine.state.value.isKokoroBundled)
+        assertTrue(engine.state.value.isSttBundled)
+        assertEquals(com.example.data.ai.EmbeddedTtsStatus.UNINITIALIZED, engine.state.value.embeddedStatus)
+        assertEquals(com.example.data.ai.EmbeddedTtsStatus.UNINITIALIZED, engine.state.value.sttStatus)
+        engine.release()
 
         assertEquals(
-            com.example.data.ai.MarmaladeModelFamily.KITTEN_NANO,
-            com.example.voice.NarcistosVoiceEngine.inferMarmaladeModelFamily("en-us-kitten-nano-v1")
+            com.example.data.ai.VoiceGender.MALE,
+            com.example.voice.NarcistosVoiceEngine.inferGender("bm_george")
         )
         assertEquals(
-            com.example.data.ai.MarmaladeModelFamily.KOKORO_TTS,
-            com.example.voice.NarcistosVoiceEngine.inferMarmaladeModelFamily("af_heart_kokoro")
-        )
-        assertEquals(
-            com.example.data.ai.MarmaladeModelFamily.POCKET_TTS,
-            com.example.voice.NarcistosVoiceEngine.inferMarmaladeModelFamily("kyutai_pocket_alba")
+            com.example.data.ai.VoiceGender.FEMALE,
+            com.example.voice.NarcistosVoiceEngine.inferGender("af_bella")
         )
 
-        val pocketPreset = com.example.data.ai.VoicePresets.byId("us_female")
-        val pocketScore = com.example.voice.NarcistosVoiceEngine.scoreVoiceCandidate(
-            voiceName = "kyutai_pocket_alba",
+        val femalePreset = com.example.data.ai.VoicePresets.byId("us_female")
+        val maleGbPreset = com.example.data.ai.VoicePresets.byId("gb_male")
+        assertTrue(
+            com.example.voice.NarcistosVoiceEngine.computeEffectivePitch(maleGbPreset) <
+                com.example.voice.NarcistosVoiceEngine.computeEffectivePitch(femalePreset)
+        )
+        assertTrue(
+            com.example.voice.NarcistosVoiceEngine.computeEffectiveSpeechRate(
+                preset = maleGbPreset,
+                mode = NarcistosMode.STUDY_GUIDE
+            ) < com.example.voice.NarcistosVoiceEngine.computeEffectiveSpeechRate(
+                preset = maleGbPreset,
+                mode = NarcistosMode.ARENA_SPARRING
+            )
+        )
+
+        val kokoroMatchScore = com.example.voice.NarcistosVoiceEngine.scoreVoiceCandidate(
+            voiceName = "af_bella",
             countryCode = "US",
             quality = android.speech.tts.Voice.QUALITY_HIGH,
-            preset = pocketPreset,
-            targetModelFamily = com.example.data.ai.MarmaladeModelFamily.POCKET_TTS,
-            isUsingMarmalade = true
+            preset = femalePreset
         )
         val mismatchScore = com.example.voice.NarcistosVoiceEngine.scoreVoiceCandidate(
-            voiceName = "kitten_nano_m",
+            voiceName = "bm_george",
             countryCode = "GB",
             quality = android.speech.tts.Voice.QUALITY_NORMAL,
-            preset = pocketPreset,
-            targetModelFamily = com.example.data.ai.MarmaladeModelFamily.POCKET_TTS,
-            isUsingMarmalade = true
+            preset = femalePreset
         )
-        assertTrue(pocketScore > mismatchScore)
+        assertTrue(kokoroMatchScore > mismatchScore)
     }
 
     @Test
     fun `interruptAndListen cancels in-flight reply and immediately starts listening`() = runTest {
         val voiceEngine = com.example.voice.NarcistosVoiceEngine(
             context = context,
-            installedTtsPackagesProvider = { emptySet() },
-            speechRecognitionAvailabilityProvider = { true }
+            speechRecognitionAvailabilityProvider = { true },
+            sttAssetPresenceProvider = { false }
         )
         val slowClient = NarcistosAiClient(
             edenAiCaller = {
@@ -831,8 +859,7 @@ class ExampleRobolectricTest {
                     isSynthesizingVoice = false,
                     isSpeaking = true,
                     isLiveConversationActive = true,
-                    isUsingMarmalade = true,
-                    activeEngineLabel = "Marmalade (Kokoro TTS)",
+                    activeEngineLabel = "Sherpa-ONNX (Kokoro + Zipformer)",
                     partialTranscript = "",
                     onSend = {},
                     onMicTap = {},
@@ -978,5 +1005,409 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithText("UNLOCK THE CRUCIBLE • $2.99").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("unlock_crucible_play_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("gate_free_battle_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `neural voices dialog displays 4 male and 4 female voices and handles selection`() {
+        var selectedId: String? = null
+        var testedVoice = false
+
+        composeTestRule.setContent {
+            NarcistosTheme {
+                com.example.ui.NeuralVoicesDialog(
+                    uiState = SparringUiState(preferredVoicePresetId = "gb_male"),
+                    onVoicePresetSelected = { selectedId = it },
+                    onTestVoice = { testedVoice = true },
+                    onOpenTtsSettings = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("neural_voices_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dialog_male_voices_section").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dialog_female_voices_section").performScrollTo().assertIsDisplayed()
+
+        com.example.data.ai.VoicePresets.all.forEach { preset ->
+            composeTestRule.onNodeWithTag("voice_preset_${preset.id}").performScrollTo().assertIsDisplayed()
+        }
+
+        composeTestRule.onNodeWithTag("voice_preset_us_female_sarah").performScrollTo().performClick()
+        assertEquals("us_female_sarah", selectedId)
+
+        composeTestRule.onNodeWithTag("dialog_test_voice_button").performScrollTo().performClick()
+        assertTrue(testedVoice)
+    }
+
+    @Test
+    fun `embedded sherpa tts and stt keep startup lazy and degrade safely when assets absent`() {
+        // Verify both sherpa-onnx OfflineTts and OnlineRecognizer resolve on classpath
+        assertEquals("OfflineTts", com.k2fsa.sherpa.onnx.OfflineTts::class.java.simpleName)
+        assertEquals("OnlineRecognizer", com.k2fsa.sherpa.onnx.OnlineRecognizer::class.java.simpleName)
+
+        // Chunk splitting and PCM16 synthesis output conversion
+        val chunks = com.example.voice.EmbeddedKokoroSynthesizer.splitIntoSpeechChunks(
+            "Reason is a scalpel. Cowardice avoids the cut. Test your premise now."
+        )
+        assertEquals(1, chunks.size)
+
+        val longChunks = com.example.voice.EmbeddedKokoroSynthesizer.splitIntoSpeechChunks(
+            text = "First philosophical proposition stands firm. Second dialectical counterexample exposes contradiction. Third empirical synthesis resolves the antinomy cleanly.",
+            maxChunkChars = 70
+        )
+        assertTrue(longChunks.size >= 2)
+
+        val pcm = com.example.voice.EmbeddedKokoroSynthesizer.floatToPcm16(floatArrayOf(-1.5f, 0f, 1.5f))
+        assertEquals((-32767).toShort(), pcm[0])
+        assertEquals(0.toShort(), pcm[1])
+        assertEquals(32767.toShort(), pcm[2])
+
+        // STT PCM16 -> float conversion and Zipformer ALL-CAPS sentence-case normalization
+        val micFloats = com.example.voice.EmbeddedSherpaSttRecognizer.pcm16ToFloat(
+            shortArrayOf(-32768, 0, 16384),
+            count = 3
+        )
+        assertEquals(-1.0f, micFloats[0], 0.001f)
+        assertEquals(0.0f, micFloats[1], 0.001f)
+        assertEquals(0.5f, micFloats[2], 0.001f)
+
+        assertEquals(
+            "What do I mean about stoicism",
+            com.example.voice.EmbeddedSherpaSttRecognizer.formatTranscript("  WHAT DO I MEAN ABOUT STOICISM  ")
+        )
+        assertEquals(
+            "I think I'm ready",
+            com.example.voice.EmbeddedSherpaSttRecognizer.formatTranscript("I THINK I'M READY")
+        )
+
+        // Missing assets degrade safely to FAILED_FALLBACK without throwing for both TTS and STT
+        val missingTts = com.example.voice.EmbeddedKokoroSynthesizer(
+            context = context,
+            assetPresenceCheck = { false }
+        )
+        assertFalse(missingTts.ensureInitialized())
+        assertEquals(com.example.data.ai.EmbeddedTtsStatus.FAILED_FALLBACK, missingTts.status.value)
+        missingTts.release()
+
+        val missingStt = com.example.voice.EmbeddedSherpaSttRecognizer(
+            context = context,
+            assetPresenceCheck = { false }
+        )
+        assertFalse(missingStt.ensureInitialized())
+        assertEquals(com.example.data.ai.EmbeddedTtsStatus.FAILED_FALLBACK, missingStt.status.value)
+        missingStt.release()
+    }
+
+    @Test
+    fun `voice engine mode persists and migrates legacy routing names cleanly`() = runTest {
+        var prefs = repository.preferences.first()
+        assertEquals(com.example.data.ai.VoiceEngineMode.SHERPA_PRIMARY, prefs.voiceEngineMode)
+
+        repository.setVoiceEngineMode(com.example.data.ai.VoiceEngineMode.SYSTEM_TTS)
+        prefs = repository.preferences.first()
+        assertEquals(com.example.data.ai.VoiceEngineMode.SYSTEM_TTS, prefs.voiceEngineMode)
+
+        repository.setVoiceEngineMode(com.example.data.ai.VoiceEngineMode.SHERPA_PRIMARY)
+        prefs = repository.preferences.first()
+        assertEquals(com.example.data.ai.VoiceEngineMode.SHERPA_PRIMARY, prefs.voiceEngineMode)
+
+        assertEquals(
+            com.example.data.ai.VoiceEngineMode.SHERPA_PRIMARY,
+            com.example.data.ai.VoiceEngineMode.fromName("AUTO_EMBEDDED_FIRST")
+        )
+        assertEquals(
+            com.example.data.ai.VoiceEngineMode.SYSTEM_TTS,
+            com.example.data.ai.VoiceEngineMode.fromName("MARMALADE_OR_SYSTEM")
+        )
+    }
+
+    @Test
+    fun `philosophical archetype persists and injects archetype directive into ai prompt`() = runTest {
+        assertEquals(
+            com.example.data.ai.PhilosophicalArchetype.DIOGENES,
+            repository.preferences.first().philosophicalArchetype
+        )
+
+        repository.setPhilosophicalArchetype(com.example.data.ai.PhilosophicalArchetype.MARCUS_AURELIUS)
+        assertEquals(
+            com.example.data.ai.PhilosophicalArchetype.MARCUS_AURELIUS,
+            repository.preferences.first().philosophicalArchetype
+        )
+
+        repository.setPhilosophicalArchetype(com.example.data.ai.PhilosophicalArchetype.NIETZSCHE)
+        assertEquals(
+            com.example.data.ai.PhilosophicalArchetype.NIETZSCHE,
+            repository.preferences.first().philosophicalArchetype
+        )
+
+        var capturedPrompt = ""
+        val client = NarcistosAiClient(
+            groqCaller = { prompt ->
+                capturedPrompt = prompt
+                """
+                {
+                  "arena_delta": 0,
+                  "definite_redirect": false,
+                  "detected_fallacies": [],
+                  "is_repetition": false,
+                  "judo_technique": "Hammer Check",
+                  "steelman": null,
+                  "reply": "Test"
+                }
+                """.trimIndent()
+            }
+        )
+
+        client.evaluateTurn(
+            userMessage = "Comfort is the purpose of life.",
+            recentHistory = emptyList(),
+            currentArenaLevel = 1,
+            turnsAtLevel = 0,
+            personalityDial = 5,
+            mode = NarcistosMode.ARENA_SPARRING,
+            unfilteredLanguage = false,
+            archetype = com.example.data.ai.PhilosophicalArchetype.NIETZSCHE
+        )
+
+        assertTrue(capturedPrompt.contains("PHILOSOPHICAL_ARCHETYPE: Friedrich Nietzsche"))
+        assertTrue(capturedPrompt.contains("Uncompromising & Intense"))
+    }
+
+    @Test
+    fun `debate sessions archive past transcripts track fallacies and allow switching or deleting`() = runTest {
+        repository.ensureInitialized()
+        val firstSessionId = repository.getActiveSessionId()
+        repository.appendUserMessage("Everyone agrees with me so I am right.")
+        repository.appendNarcistosMessage(
+            content = "Consensus is not truth.",
+            judoTechnique = "Fallacy Expose",
+            steelman = null,
+            fallacies = listOf("Bandwagon Fallacy", "Appeal to Popularity"),
+            isRepetition = false,
+            isDefiniteRedirect = false,
+            heldSticky = false
+        )
+
+        var sessions = repository.sessions.first()
+        assertEquals(1, sessions.size)
+        val archivedFirst = sessions.first()
+        assertEquals(2, archivedFirst.fallacyCount)
+        assertEquals(listOf("Bandwagon Fallacy", "Appeal to Popularity"), archivedFirst.parsedFallaciesSummary)
+
+        // Reset creates a fresh active session while preserving the past bout in history
+        val resetOk = repository.resetSparringThread(com.example.data.ai.PhilosophicalArchetype.MARCUS_AURELIUS)
+        assertTrue(resetOk)
+        sessions = repository.sessions.first()
+        assertEquals(2, sessions.size)
+
+        val secondSessionId = repository.getActiveSessionId()
+        assertTrue(secondSessionId != firstSessionId)
+
+        // Switching back loads the first bout's transcript
+        repository.switchSession(firstSessionId)
+        assertEquals(firstSessionId, repository.getActiveSessionId())
+        val loadedMessages = repository.messages.first()
+        assertTrue(loadedMessages.any { it.content.contains("Everyone agrees with me") })
+
+        // Deleting archived second session removes it
+        repository.deleteSession(secondSessionId)
+        sessions = repository.sessions.first()
+        assertEquals(1, sessions.size)
+        assertEquals(firstSessionId, sessions.first().id)
+    }
+
+    @Test
+    fun `google play subscription pass and credit packs update profile and entitlement`() = runTest {
+        val passEval = com.example.billing.evaluatePurchaseEntitlement(
+            purchases = listOf(
+                com.example.billing.PurchaseRecord(
+                    products = listOf(com.example.billing.ColosseumBillingManager.PRODUCT_PASS_MONTHLY),
+                    purchaseState = com.android.billingclient.api.Purchase.PurchaseState.PURCHASED,
+                    isAcknowledged = false,
+                    purchaseToken = "sub_tok_1"
+                )
+            ),
+            targetProductId = com.example.billing.ColosseumBillingManager.PRODUCT_PASS_MONTHLY
+        )
+        assertTrue(passEval.hasActiveEntitlement)
+        assertEquals(listOf("sub_tok_1"), passEval.tokensToAcknowledge)
+
+        repository.addCredits(500)
+        repository.setPassSubscribed(true)
+        val profile = repository.colosseumProfile.first()
+        assertEquals(550, profile.credits)
+        assertTrue(profile.isSubscribed)
+    }
+
+    @Test
+    fun `debate history drawer displays archived sessions fallacies and handles actions`() {
+        var newSessionClicked = false
+        var selectedSessionId: String? = null
+        var deletedSessionId: String? = null
+
+        val pastSession = com.example.data.local.DebateSessionEntity(
+            id = "session_1",
+            title = "Free Will vs Determinism",
+            archetype = com.example.data.ai.PhilosophicalArchetype.NIETZSCHE.name,
+            messageCount = 6,
+            fallacyCount = 2,
+            fallaciesSummaryJson = "[\"Strawman\",\"Equivocation\"]",
+            lastMessagePreview = "You confuse fatalism with causal necessity.",
+            isActive = false
+        )
+
+        composeTestRule.setContent {
+            NarcistosTheme {
+                com.example.ui.DebateHistoryDrawerContent(
+                    sessions = listOf(pastSession),
+                    activeSessionId = null,
+                    onNewSession = { newSessionClicked = true },
+                    onSelectSession = { selectedSessionId = it },
+                    onDeleteSession = { deletedSessionId = it },
+                    onCloseDrawer = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("DEBATE ARCHIVES").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Free Will vs Determinism").assertIsDisplayed()
+        composeTestRule.onNodeWithText("2 Fallacies").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("session_card_session_1").performClick()
+        composeTestRule.onNodeWithText("Strawman").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Equivocation").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("resume_session_session_1").performClick()
+        assertEquals("session_1", selectedSessionId)
+
+        composeTestRule.onNodeWithTag("delete_session_session_1").performClick()
+        assertEquals("session_1", deletedSessionId)
+
+        composeTestRule.onNodeWithTag("new_debate_session_button").performClick()
+        assertTrue(newSessionClicked)
+    }
+
+    @Test
+    fun `expanded market relics titles and monthly pass perks behave accurately`() = runTest {
+        val shield = com.example.data.colosseum.MarketCatalog.byId("relic_dialectical_shield")!!
+        val elixir = com.example.data.colosseum.MarketCatalog.byId("relic_overman_elixir")!!
+        val lens = com.example.data.colosseum.MarketCatalog.byId("relic_socratic_insight")!!
+        val sovereignTitle = com.example.data.colosseum.MarketCatalog.byId("title_cynic_sovereign")!!
+
+        // Verify new Prestige Titles exist
+        assertTrue(com.example.data.colosseum.MarketCatalog.byId("title_stoic_tribune") != null)
+        assertTrue(com.example.data.colosseum.MarketCatalog.byId("title_apex_dialectician") != null)
+        assertEquals(220, sovereignTitle.priceCredits)
+
+        // Add 1,500 credits (Sovereign Vault SKU) & verify helper mapping
+        assertEquals(1500, com.example.billing.ColosseumBillingManager.creditsForProductId(com.example.billing.ColosseumBillingManager.PRODUCT_CREDITS_1500))
+        repository.addCredits(1500)
+
+        assertEquals(com.example.data.local.MarketPurchaseStatus.SUCCESS, repository.purchaseMarketItem(shield))
+        assertEquals(com.example.data.local.MarketPurchaseStatus.SUCCESS, repository.purchaseMarketItem(elixir))
+        assertEquals(com.example.data.local.MarketPurchaseStatus.SUCCESS, repository.purchaseMarketItem(lens))
+        assertEquals(com.example.data.local.MarketPurchaseStatus.SUCCESS, repository.purchaseMarketItem(sovereignTitle))
+
+        var profile = repository.colosseumProfile.first()
+        assertEquals(1, profile.dialecticalShields)
+        assertEquals(3, profile.xpBoostTurns)
+        assertEquals(1, profile.insightTokens)
+        assertEquals("CYNIC SOVEREIGN", profile.equippedTitle)
+
+        // Consume one shield, one XP boost turn, and one insight token
+        assertTrue(repository.consumeDialecticalShield())
+        assertTrue(repository.consumeXpBoostTurn())
+        assertTrue(repository.consumeInsightToken())
+
+        profile = repository.colosseumProfile.first()
+        assertEquals(0, profile.dialecticalShields)
+        assertEquals(2, profile.xpBoostTurns)
+        assertEquals(0, profile.insightTokens)
+
+        // Monthly Pass grants 50% discount on founding Philosophical Orders (50 CR instead of 100 CR)
+        repository.setPassSubscribed(true)
+        profile = repository.colosseumProfile.first()
+        assertEquals(50, profile.effectiveFoundOrderCost)
+        assertEquals(1.25f, profile.passCreditBonusMultiplier, 0.001f)
+
+        val creditsBeforeOrder = profile.credits
+        val foundStatus = repository.foundPhilosophicalOrder(
+            name = "Cynic Vanguard",
+            motto = "Reason over comfort.",
+            emblem = com.example.data.colosseum.OrderEmblem.NIETZSCHEAN_HAMMER,
+            founderName = "Challenger_Alpha"
+        )
+        assertEquals(com.example.data.local.OrderActionStatus.SUCCESS, foundStatus)
+        assertEquals(creditsBeforeOrder - 50, repository.colosseumProfile.first().credits)
+    }
+
+    @Test
+    fun `agora market modal filters items and triggers vault purchase`() {
+        var vault1500Clicked = false
+
+        composeTestRule.setContent {
+            NarcistosTheme {
+                com.example.ui.market.MarketAndOrdersModal(
+                    profile = com.example.data.colosseum.ColosseumProfile(
+                        credits = 500,
+                        dialecticalShields = 1,
+                        insightTokens = 1
+                    ),
+                    arenaRulesLevel = 3,
+                    marketNotice = null,
+                    onPurchaseItem = {},
+                    onEquipTitle = {},
+                    onUseComposureTonic = {},
+                    onFoundOrder = { _, _, _ -> },
+                    onJoinOrder = {},
+                    onLeaveOrder = {},
+                    onDismissNotice = {},
+                    onDismiss = {},
+                    onPurchaseCredits1500 = { vault1500Clicked = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("agora_market_list").performScrollToKey("market_filter_row")
+        composeTestRule.onNodeWithTag("market_filter_vault").performClick()
+        composeTestRule.onNodeWithTag("agora_market_list").performScrollToKey("play_vault_bundles")
+        composeTestRule.onNodeWithTag("vault_buy_1500").assertIsDisplayed().performClick()
+        assertTrue(vault1500Clicked)
+    }
+
+    @Test
+    fun `privacy play info dialog displays disclosures and closes`() {
+        var privacyClosed = false
+
+        composeTestRule.setContent {
+            NarcistosTheme {
+                com.example.ui.PrivacyAndPlayInfoDialog(
+                    onDismiss = { privacyClosed = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("privacy_play_info_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Privacy, Billing & AI Transparency").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("close_privacy_info_button").performClick()
+        assertTrue(privacyClosed)
+    }
+
+    @Test
+    fun `main activity launches and displays initial cynical sage screen without crashing`() {
+        val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(250)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+            val activity = controller.get()
+            assertFalse(activity.isFinishing)
+            assertFalse(activity.isDestroyed)
+        } finally {
+            controller.pause().stop().destroy()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
     }
 }

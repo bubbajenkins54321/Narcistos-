@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.billing.BillingUiState
 import com.example.data.colosseum.AxiomSource
 import com.example.data.colosseum.BattlePersona
 import com.example.data.colosseum.BattlePersonas
@@ -77,6 +78,7 @@ import com.example.data.colosseum.ColosseumProfile
 import com.example.data.colosseum.DefaultPhilosophicalOrders
 import com.example.data.colosseum.MarketCatalog
 import com.example.data.colosseum.MarketItem
+import com.example.data.colosseum.MarketItemCategory
 import com.example.data.colosseum.OrderEmblem
 import com.example.data.colosseum.PhilosophicalOrder
 import com.example.ui.SparringViewModel
@@ -450,6 +452,13 @@ private fun AxiomChoiceCard(
     }
 }
 
+private enum class MarketFilterTab(val label: String) {
+    ALL("All"),
+    TITLES("Titles"),
+    RELICS("Relics"),
+    VAULT("Play Vault")
+}
+
 @Composable
 fun MarketAndOrdersModal(
     profile: ColosseumProfile,
@@ -462,7 +471,16 @@ fun MarketAndOrdersModal(
     onJoinOrder: (PhilosophicalOrder) -> Unit,
     onLeaveOrder: () -> Unit,
     onDismissNotice: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    billingState: BillingUiState = BillingUiState(),
+    isShieldArmed: Boolean = false,
+    isLensArmed: Boolean = false,
+    onUseDialecticalShield: () -> Unit = {},
+    onUseSocraticLens: () -> Unit = {},
+    onPurchaseCredits100: () -> Unit = {},
+    onPurchaseCredits500: () -> Unit = {},
+    onPurchaseCredits1500: () -> Unit = {},
+    onPurchaseMonthlyPass: () -> Unit = {}
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
@@ -616,9 +634,18 @@ fun MarketAndOrdersModal(
                     AgoraMarketList(
                         profile = profile,
                         arenaRulesLevel = arenaRulesLevel,
+                        billingState = billingState,
+                        isShieldArmed = isShieldArmed,
+                        isLensArmed = isLensArmed,
                         onPurchaseItem = onPurchaseItem,
                         onEquipTitle = onEquipTitle,
                         onUseComposureTonic = onUseComposureTonic,
+                        onUseDialecticalShield = onUseDialecticalShield,
+                        onUseSocraticLens = onUseSocraticLens,
+                        onPurchaseCredits100 = onPurchaseCredits100,
+                        onPurchaseCredits500 = onPurchaseCredits500,
+                        onPurchaseCredits1500 = onPurchaseCredits1500,
+                        onPurchaseMonthlyPass = onPurchaseMonthlyPass,
                         modifier = Modifier.weight(1f)
                     )
                 } else {
@@ -635,20 +662,102 @@ fun MarketAndOrdersModal(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AgoraMarketList(
     profile: ColosseumProfile,
     arenaRulesLevel: Int,
+    billingState: BillingUiState,
+    isShieldArmed: Boolean,
+    isLensArmed: Boolean,
     onPurchaseItem: (MarketItem) -> Unit,
     onEquipTitle: (String?) -> Unit,
     onUseComposureTonic: () -> Unit,
+    onUseDialecticalShield: () -> Unit,
+    onUseSocraticLens: () -> Unit,
+    onPurchaseCredits100: () -> Unit,
+    onPurchaseCredits500: () -> Unit,
+    onPurchaseCredits1500: () -> Unit,
+    onPurchaseMonthlyPass: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var selectedFilter by rememberSaveable { mutableStateOf(MarketFilterTab.ALL) }
+    val isPassActive = billingState.isPassSubscribed || profile.isSubscribed
+
+    val filteredItems = when (selectedFilter) {
+        MarketFilterTab.ALL -> MarketCatalog.all
+        MarketFilterTab.TITLES -> MarketCatalog.all.filter { it.category == MarketItemCategory.TITLE }
+        MarketFilterTab.RELICS -> MarketCatalog.all.filter { it.category == MarketItemCategory.RELIC }
+        MarketFilterTab.VAULT -> emptyList()
+    }
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("agora_market_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "pass_perk_banner") {
+            Surface(
+                color = if (isPassActive) AmberFallacy.copy(alpha = 0.14f) else ObsidianBg,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isPassActive) AmberFallacy else CobaltJudo.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("market_pass_perk_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = if (isPassActive) {
+                                "SPARRING PASS ACTIVE"
+                            } else {
+                                "MONTHLY SPARRING PASS PERKS"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Black,
+                            color = if (isPassActive) AmberFallacy else CobaltJudo
+                        )
+                        Text(
+                            text = "+25% Battle Credit wins • 50% off Order Founding (50 CR) • Full Crucible Access",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    if (!isPassActive) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onPurchaseMonthlyPass,
+                            enabled = !billingState.isPurchasePending,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AmberFallacy,
+                                contentColor = ObsidianBg
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("vault_buy_pass")
+                        ) {
+                            Text(
+                                text = billingState.displayPassPrice,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "active_relics_inventory") {
             Surface(
                 color = ObsidianElevated,
@@ -666,43 +775,114 @@ private fun AgoraMarketList(
                         fontWeight = FontWeight.Bold,
                         color = AmberFallacy
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Text(
+                        text = "2x Ledgers: ${profile.doubleCreditsTokens} • XP Elixir Turns: ${profile.xpBoostTurns} • Rules Lv.$arenaRulesLevel/10",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = onUseComposureTonic,
+                            enabled = profile.composureTonics > 0 && arenaRulesLevel > 1,
+                            border = BorderStroke(
+                                1.dp,
+                                if (profile.composureTonics > 0 && arenaRulesLevel > 1) SageCalm else ObsidianBorder
+                            ),
+                            modifier = Modifier.testTag("use_composure_tonic_button")
+                        ) {
                             Text(
-                                text = "Double-Edge Ledgers: ${profile.doubleCreditsTokens}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "Composure Tonics: ${profile.composureTonics} (Rules Lv.$arenaRulesLevel/10)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
+                                text = "Tonic (${profile.composureTonics})",
+                                color = if (profile.composureTonics > 0 && arenaRulesLevel > 1) SageCalm else TextMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
                             )
                         }
-                        if (profile.composureTonics > 0 && arenaRulesLevel > 1) {
-                            OutlinedButton(
-                                onClick = onUseComposureTonic,
-                                border = BorderStroke(1.dp, SageCalm),
-                                modifier = Modifier.testTag("use_composure_tonic_button")
-                            ) {
-                                Text(
-                                    text = "Use Tonic",
-                                    color = SageCalm,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+
+                        OutlinedButton(
+                            onClick = onUseDialecticalShield,
+                            enabled = !isShieldArmed && profile.dialecticalShields > 0,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isShieldArmed || profile.dialecticalShields > 0) CobaltJudo else ObsidianBorder
+                            ),
+                            modifier = Modifier.testTag("arm_dialectical_shield_button")
+                        ) {
+                            Text(
+                                text = if (isShieldArmed) {
+                                    "Shield ARMED"
+                                } else {
+                                    "Arm Shield (${profile.dialecticalShields})"
+                                },
+                                color = if (isShieldArmed || profile.dialecticalShields > 0) CobaltJudo else TextMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onUseSocraticLens,
+                            enabled = !isLensArmed && profile.insightTokens > 0,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isLensArmed || profile.insightTokens > 0) AmberFallacy else ObsidianBorder
+                            ),
+                            modifier = Modifier.testTag("arm_socratic_lens_button")
+                        ) {
+                            Text(
+                                text = if (isLensArmed) {
+                                    "Lens ARMED (+2)"
+                                } else {
+                                    "Arm Lens (${profile.insightTokens})"
+                                },
+                                color = if (isLensArmed || profile.insightTokens > 0) AmberFallacy else TextMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
             }
         }
 
-        items(MarketCatalog.all, key = { it.id }) { item ->
+        item(key = "market_filter_row") {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MarketFilterTab.entries.forEach { tab ->
+                    val selected = selectedFilter == tab
+                    val tag = when (tab) {
+                        MarketFilterTab.ALL -> "market_filter_all"
+                        MarketFilterTab.TITLES -> "market_filter_titles"
+                        MarketFilterTab.RELICS -> "market_filter_relics"
+                        MarketFilterTab.VAULT -> "market_filter_vault"
+                    }
+                    Surface(
+                        onClick = { selectedFilter = tab },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) AmberFallacy.copy(alpha = 0.2f) else ObsidianBg,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) AmberFallacy else ObsidianBorder
+                        ),
+                        modifier = Modifier.testTag(tag)
+                    ) {
+                        Text(
+                            text = tab.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) AmberFallacy else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        items(filteredItems, key = { it.id }) { item ->
             val owned = !item.isConsumable && item.id in profile.ownedMarketItemIds
             val equipped = !item.isConsumable && profile.equippedTitle == item.badgeText
             val canAfford = profile.credits >= item.priceCredits
@@ -796,6 +976,89 @@ private fun AgoraMarketList(
                 }
             }
         }
+
+        if (selectedFilter == MarketFilterTab.ALL || selectedFilter == MarketFilterTab.VAULT) {
+            item(key = "play_vault_bundles") {
+                Surface(
+                    color = ObsidianElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, CobaltJudo.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("play_vault_bundles_section")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "CREDIT VAULT (GOOGLE PLAY)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Black,
+                            color = CobaltJudo
+                        )
+                        Text(
+                            text = "Top up Battle Credits directly through Google Play Billing to forge Orders, equip Sovereign titles, or stock tactical relics.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onPurchaseCredits100,
+                                enabled = !billingState.isPurchasePending,
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("vault_buy_100")
+                            ) {
+                                Text(
+                                    text = "+100 CR • ${billingState.display100Price}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onPurchaseCredits500,
+                                enabled = !billingState.isPurchasePending,
+                                border = BorderStroke(1.dp, CobaltJudo),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("vault_buy_500")
+                            ) {
+                                Text(
+                                    text = "+500 CR • ${billingState.display500Price}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CobaltJudo,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onPurchaseCredits1500,
+                            enabled = !billingState.isPurchasePending,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AmberFallacy,
+                                contentColor = ObsidianBg
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("vault_buy_1500")
+                        ) {
+                            Text(
+                                text = "SOVEREIGN VAULT: +1,500 CR • ${billingState.display1500Price}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -811,7 +1074,8 @@ private fun PhilosophicalOrdersPane(
     var orderNameInput by rememberSaveable { mutableStateOf("") }
     var orderMottoInput by rememberSaveable { mutableStateOf("") }
     var selectedEmblem by rememberSaveable { mutableStateOf(OrderEmblem.STOIC_PILLAR) }
-    val canAffordFound = profile.credits >= DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS
+    val foundCost = profile.effectiveFoundOrderCost
+    val canAffordFound = profile.credits >= foundCost
     val canAffordJoin = profile.credits >= DefaultPhilosophicalOrders.JOIN_ORDER_COST_CREDITS
 
     LazyColumn(
@@ -929,7 +1193,7 @@ private fun PhilosophicalOrdersPane(
                             )
                         }
                         Text(
-                            text = "${DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS} CR",
+                            text = if (profile.isSubscribed) "$foundCost CR (50% Pass)" else "$foundCost CR",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Black,
                             color = if (canAffordFound) AmberFallacy else TextMuted
@@ -1031,9 +1295,9 @@ private fun PhilosophicalOrdersPane(
                     ) {
                         Text(
                             text = if (canAffordFound) {
-                                "ESTABLISH ORDER • ${DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS} CR"
+                                "ESTABLISH ORDER • $foundCost CR"
                             } else {
-                                "NEED ${DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS} CREDITS TO ESTABLISH"
+                                "NEED $foundCost CREDITS TO ESTABLISH"
                             },
                             fontWeight = FontWeight.Black
                         )

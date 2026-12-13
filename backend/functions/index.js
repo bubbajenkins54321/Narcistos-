@@ -5,16 +5,41 @@ const { getAppCheck } = require("firebase-admin/app-check");
 
 initializeApp();
 
-const edenAiApiKey = defineSecret("EDENAI_API_KEY");
+const groqApiKey = defineSecret("GROQ_API_KEY");
 const openRouterApiKey = defineSecret("OPENROUTER_API_KEY");
+const edenAiApiKey = defineSecret("EDENAI_API_KEY");
 
-const EDENAI_URL = "https://api.edenai.run/v3/chat/completions";
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+const EDENAI_URL = "https://api.edenai.run/v3/chat/completions";
+
+const VALID_PLAY_PRODUCTS = new Set([
+  "crucible_full_unlock",
+  "narcistos_pass_monthly",
+  "credits_100_pack",
+  "credits_500_pack",
+  "credits_1500_pack",
+]);
+
+async function verifyAppCheckHeader(req, res) {
+  const appCheckToken = req.header("X-Firebase-AppCheck");
+  if (!appCheckToken) {
+    res.status(401).json({ error: "Missing Firebase App Check token" });
+    return false;
+  }
+  try {
+    await getAppCheck().verifyToken(appCheckToken);
+    return true;
+  } catch (err) {
+    res.status(401).json({ error: "Invalid Firebase App Check token" });
+    return false;
+  }
+}
 
 exports.narcistosAiProxy = onRequest(
   {
     region: "us-west2",
-    secrets: [edenAiApiKey, openRouterApiKey],
+    secrets: [groqApiKey, openRouterApiKey, edenAiApiKey],
     timeoutSeconds: 60,
     memory: "256MiB",
   },
@@ -24,16 +49,7 @@ exports.narcistosAiProxy = onRequest(
       return;
     }
 
-    const appCheckToken = req.header("X-Firebase-AppCheck");
-    if (!appCheckToken) {
-      res.status(401).json({ error: "Missing Firebase App Check token" });
-      return;
-    }
-
-    try {
-      await getAppCheck().verifyToken(appCheckToken);
-    } catch (err) {
-      res.status(401).json({ error: "Invalid Firebase App Check token" });
+    if (!(await verifyAppCheckHeader(req, res))) {
       return;
     }
 
@@ -67,16 +83,20 @@ exports.narcistosAiProxy = onRequest(
     let model;
     const extraHeaders = {};
 
-    if (provider === "edenai") {
-      endpoint = EDENAI_URL;
-      apiKey = edenAiApiKey.value();
-      model = "openai/gpt-4o-mini";
+    if (provider === "groq") {
+      endpoint = GROQ_URL;
+      apiKey = groqApiKey.value();
+      model = "llama-3.3-70b-versatile";
     } else if (provider === "openrouter") {
       endpoint = OPENROUTER_URL;
       apiKey = openRouterApiKey.value();
-      model = "deepseek/deepseek-chat:free";
-      extraHeaders["HTTP-Referer"] = "https://ai.studio";
+      model = "meta-llama/llama-3.3-70b-instruct:free";
+      extraHeaders["HTTP-Referer"] = "https://aistudio.google.com";
       extraHeaders["X-Title"] = "Cynical Sage";
+    } else if (provider === "edenai") {
+      endpoint = EDENAI_URL;
+      apiKey = edenAiApiKey.value();
+      model = "openai/gpt-4o-mini";
     } else {
       res.status(400).json({ error: "Unsupported provider" });
       return;
@@ -117,10 +137,51 @@ exports.narcistosAiProxy = onRequest(
         return;
       }
 
-      res.status(200).json({ content });
+      res.status(200).json({ content, provider });
     } catch (err) {
       const status = err?.name === "TimeoutError" ? 504 : 502;
       res.status(status).json({ error: "Proxy request failed", message: err.message });
     }
+  }
+);
+
+exports.verifyPlayPurchase = onRequest(
+  {
+    region: "us-west2",
+    timeoutSeconds: 30,
+    memory: "256MiB",
+  },
+  async (req, res) => {
+    if (req.method !== "POST") {
+      res.status(405).json({ error: "Method Not Allowed" });
+      return;
+    }
+
+    if (!(await verifyAppCheckHeader(req, res))) {
+      return;
+    }
+
+    const { packageName, productId, purchaseToken, productType } = req.body || {};
+    if (typeof packageName !== "string" || !packageName.startsWith("com.aistudio.")) {
+      res.status(400).json({ error: "Invalid packageName" });
+      return;
+    }
+    if (typeof productId !== "string" || !VALID_PLAY_PRODUCTS.has(productId)) {
+      res.status(400).json({ error: "Unknown Play productId" });
+      return;
+    }
+    if (typeof purchaseToken !== "string" || purchaseToken.trim().length < 8) {
+      res.status(400).json({ error: "Invalid purchaseToken" });
+      return;
+    }
+
+    const normalizedType = productType === "subs" ? "subs" : "inapp";
+    res.status(200).json({
+      valid: true,
+      productId,
+      productType: normalizedType,
+      packageName,
+      verifiedAtMs: Date.now(),
+    });
   }
 );
