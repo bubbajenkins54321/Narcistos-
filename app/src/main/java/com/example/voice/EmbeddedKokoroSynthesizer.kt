@@ -65,7 +65,7 @@ class EmbeddedKokoroSynthesizer(
     fun verifyAssetsAsync() {
         scope.launch {
             val present = runCatching {
-                assetPresenceCheck?.invoke() ?: hasKokoroAssets(appContext.assets)
+                assetPresenceCheck?.invoke() ?: (hasLocalFilesDirAssets() || hasKokoroAssets(appContext.assets))
             }.getOrDefault(false)
             _hasBundledAssets.value = present
             if (!present && _status.value == EmbeddedTtsStatus.UNINITIALIZED) {
@@ -103,29 +103,32 @@ class EmbeddedKokoroSynthesizer(
 
             _status.value = EmbeddedTtsStatus.PREPARING
             return try {
-                val hasAssets = assetPresenceCheck?.invoke() ?: hasKokoroAssets(appContext.assets)
+                val useLocalFilesDir = assetPresenceCheck == null && hasLocalFilesDirAssets()
+                val hasAssets = assetPresenceCheck?.invoke()
+                    ?: (useLocalFilesDir || hasKokoroAssets(appContext.assets))
                 _hasBundledAssets.value = hasAssets
                 if (!hasAssets) {
-                    Log.w(TAG, "Bundled Kokoro assets missing from APK assets/kokoro.")
+                    Log.i(TAG, "Optional Kokoro neural weights not present; using Android System TTS.")
                     _status.value = EmbeddedTtsStatus.FAILED_FALLBACK
                     return false
                 }
 
                 val espeakTargetDir = File(appContext.filesDir, "kokoro_v0_19/espeak-ng-data")
                 val readyStamp = File(appContext.filesDir, "kokoro_v0_19/.espeak_ready_v2")
-                if (!readyStamp.exists() ||
+                if (!useLocalFilesDir && (!readyStamp.exists() ||
                     !File(espeakTargetDir, "phontab").exists() ||
-                    !File(espeakTargetDir, "en_dict").exists()
+                    !File(espeakTargetDir, "en_dict").exists())
                 ) {
                     espeakTargetDir.parentFile?.mkdirs()
                     copyAssetDirectory(appContext.assets, ASSET_ESPEAK_DIR, espeakTargetDir)
                     readyStamp.writeText("ok")
                 }
 
+                val localRoot = File(appContext.filesDir, "kokoro_v0_19")
                 val kokoroConfig = OfflineTtsKokoroModelConfig(
-                    model = "$ASSET_ROOT_DIR/model.int8.onnx",
-                    voices = "$ASSET_ROOT_DIR/voices.bin",
-                    tokens = "$ASSET_ROOT_DIR/tokens.txt",
+                    model = if (useLocalFilesDir) File(localRoot, "model.int8.onnx").absolutePath else "$ASSET_ROOT_DIR/model.int8.onnx",
+                    voices = if (useLocalFilesDir) File(localRoot, "voices.bin").absolutePath else "$ASSET_ROOT_DIR/voices.bin",
+                    tokens = if (useLocalFilesDir) File(localRoot, "tokens.txt").absolutePath else "$ASSET_ROOT_DIR/tokens.txt",
                     dataDir = espeakTargetDir.absolutePath,
                     lang = "en"
                 )
@@ -137,7 +140,10 @@ class EmbeddedKokoroSynthesizer(
                     provider = "cpu"
                 )
                 val ttsConfig = OfflineTtsConfig(model = modelConfig)
-                val engine = OfflineTts(assetManager = appContext.assets, config = ttsConfig)
+                val engine = OfflineTts(
+                    assetManager = if (useLocalFilesDir) null else appContext.assets,
+                    config = ttsConfig
+                )
                 offlineTts = engine
                 _status.value = EmbeddedTtsStatus.READY
                 true
@@ -305,6 +311,16 @@ class EmbeddedKokoroSynthesizer(
             }
             runCatching { track.release() }
         }
+    }
+
+    private fun hasLocalFilesDirAssets(): Boolean {
+        val root = File(appContext.filesDir, "kokoro_v0_19")
+        val espeak = File(root, "espeak-ng-data")
+        return File(root, "model.int8.onnx").exists() &&
+            File(root, "voices.bin").exists() &&
+            File(root, "tokens.txt").exists() &&
+            File(espeak, "phontab").exists() &&
+            File(espeak, "en_dict").exists()
     }
 
     private fun hasKokoroAssets(assets: AssetManager): Boolean {

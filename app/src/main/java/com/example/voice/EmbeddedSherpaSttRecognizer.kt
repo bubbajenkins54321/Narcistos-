@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -71,7 +72,7 @@ class EmbeddedSherpaSttRecognizer(
     fun verifyAssetsAsync() {
         scope.launch {
             val present = runCatching {
-                assetPresenceCheck?.invoke() ?: hasAsrAssets(appContext.assets)
+                assetPresenceCheck?.invoke() ?: (hasLocalFilesDirAsrAssets() || hasAsrAssets(appContext.assets))
             }.getOrDefault(false)
             _hasBundledAssets.value = present
             if (!present && _status.value == EmbeddedTtsStatus.UNINITIALIZED) {
@@ -95,14 +96,17 @@ class EmbeddedSherpaSttRecognizer(
 
             _status.value = EmbeddedTtsStatus.PREPARING
             return try {
-                val hasAssets = assetPresenceCheck?.invoke() ?: hasAsrAssets(appContext.assets)
+                val useLocalFilesDir = assetPresenceCheck == null && hasLocalFilesDirAsrAssets()
+                val hasAssets = assetPresenceCheck?.invoke()
+                    ?: (useLocalFilesDir || hasAsrAssets(appContext.assets))
                 _hasBundledAssets.value = hasAssets
                 if (!hasAssets) {
-                    Log.w(TAG, "Bundled Zipformer ASR assets missing from APK assets/asr.")
+                    Log.i(TAG, "Optional Zipformer ASR weights not present; using Android SpeechRecognizer.")
                     _status.value = EmbeddedTtsStatus.FAILED_FALLBACK
                     return false
                 }
 
+                val localAsrDir = File(appContext.filesDir, ASSET_ASR_DIR)
                 val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
                 val config = OnlineRecognizerConfig(
                     featConfig = FeatureConfig(
@@ -111,11 +115,11 @@ class EmbeddedSherpaSttRecognizer(
                     ),
                     modelConfig = OnlineModelConfig(
                         transducer = OnlineTransducerModelConfig(
-                            encoder = "$ASSET_ASR_DIR/$ENCODER_FILE",
-                            decoder = "$ASSET_ASR_DIR/$DECODER_FILE",
-                            joiner = "$ASSET_ASR_DIR/$JOINER_FILE"
+                            encoder = if (useLocalFilesDir) File(localAsrDir, ENCODER_FILE).absolutePath else "$ASSET_ASR_DIR/$ENCODER_FILE",
+                            decoder = if (useLocalFilesDir) File(localAsrDir, DECODER_FILE).absolutePath else "$ASSET_ASR_DIR/$DECODER_FILE",
+                            joiner = if (useLocalFilesDir) File(localAsrDir, JOINER_FILE).absolutePath else "$ASSET_ASR_DIR/$JOINER_FILE"
                         ),
-                        tokens = "$ASSET_ASR_DIR/$TOKENS_FILE",
+                        tokens = if (useLocalFilesDir) File(localAsrDir, TOKENS_FILE).absolutePath else "$ASSET_ASR_DIR/$TOKENS_FILE",
                         numThreads = threads,
                         debug = false,
                         provider = "cpu",
@@ -129,7 +133,10 @@ class EmbeddedSherpaSttRecognizer(
                     enableEndpoint = true,
                     decodingMethod = "greedy_search"
                 )
-                val engine = OnlineRecognizer(assetManager = appContext.assets, config = config)
+                val engine = OnlineRecognizer(
+                    assetManager = if (useLocalFilesDir) null else appContext.assets,
+                    config = config
+                )
                 recognizer = engine
                 _status.value = EmbeddedTtsStatus.READY
                 true
@@ -338,6 +345,14 @@ class EmbeddedSherpaSttRecognizer(
         runCatching { recognizer?.release() }
         recognizer = null
         scope.cancel()
+    }
+
+    private fun hasLocalFilesDirAsrAssets(): Boolean {
+        val dir = File(appContext.filesDir, ASSET_ASR_DIR)
+        return File(dir, ENCODER_FILE).exists() &&
+            File(dir, DECODER_FILE).exists() &&
+            File(dir, JOINER_FILE).exists() &&
+            File(dir, TOKENS_FILE).exists()
     }
 
     private fun hasAsrAssets(assets: AssetManager): Boolean {

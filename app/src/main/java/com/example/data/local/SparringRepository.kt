@@ -283,6 +283,22 @@ class SparringRepository(
     suspend fun addCredits(amount: Int) =
         preferencesDataStore.addCredits(amount)
 
+    suspend fun consumeTurnQuota(
+        spendCreditsIfNeeded: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): TurnConsumptionResult = preferencesDataStore.consumeTurnQuota(
+        spendCreditsIfNeeded = spendCreditsIfNeeded,
+        nowMs = nowMs
+    )
+
+    suspend fun refundTurnQuota(
+        consumed: TurnConsumptionResult.Allowed,
+        nowMs: Long = System.currentTimeMillis()
+    ) = preferencesDataStore.refundTurnQuota(
+        consumed = consumed,
+        nowMs = nowMs
+    )
+
     suspend fun setPersonalityDial(level: Int) = preferencesDataStore.setPersonalityDial(level)
 
     suspend fun setMode(mode: NarcistosMode) = preferencesDataStore.setMode(mode)

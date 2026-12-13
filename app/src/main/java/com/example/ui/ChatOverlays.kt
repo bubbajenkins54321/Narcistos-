@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.billing.BillingUiState
 import com.example.data.ai.DialProfiles
 import com.example.data.ai.EmbeddedTtsStatus
 import com.example.data.ai.NarcistosMode
@@ -79,6 +81,7 @@ import com.example.data.ai.PhilosophicalArchetype
 import com.example.data.ai.VoiceEngineMode
 import com.example.data.ai.VoicePreset
 import com.example.data.ai.VoicePresets
+import com.example.data.colosseum.ColosseumProfile
 import com.example.ui.colosseum.UserProgressionCrest
 import com.example.ui.theme.AmberFallacy
 import com.example.ui.theme.CobaltJudo
@@ -1106,13 +1109,13 @@ fun PrivacyAndPlayInfoDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "ON-DEVICE VOICE & STORAGE",
+                    text = "VOICE & LOCAL DEVICE STORAGE",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = SageCalm
                 )
                 Text(
-                    text = "Voice synthesis (Kokoro INT8) and microphone transcription (Zipformer EN-20M) run locally on your device. Sparring transcripts and arena progression stay in local device storage and can be deleted anytime from the Debate Archives drawer.",
+                    text = "Voice output uses fast Android System Voice by default (with optional on-device Sherpa-ONNX Kokoro INT8 / Zipformer neural weights when installed locally). Sparring transcripts, arena progression, and daily turn counters stay in local device storage and can be deleted anytime from the Debate Archives drawer.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -1126,7 +1129,7 @@ fun PrivacyAndPlayInfoDialog(
                     color = CobaltJudo
                 )
                 Text(
-                    text = "Debate prompts are attested via Firebase App Check and routed over encrypted HTTPS through Cynical Sage's Cloud Function proxy (Groq, OpenRouter, EdenAI) with automatic Gemini fallback. Zero third-party API keys are stored in the app binary.",
+                    text = "Debate prompts are attested via Firebase App Check and routed over encrypted HTTPS through Cynical Sage's Cloud Function proxy (Groq, OpenRouter, Vercel AI, Eden AI) with automatic Gemini fallback. Zero third-party API keys are stored in the app binary.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -1134,13 +1137,13 @@ fun PrivacyAndPlayInfoDialog(
                 HorizontalDivider(color = ObsidianBorder)
 
                 Text(
-                    text = "GOOGLE PLAY BILLING & SUBSCRIPTIONS",
+                    text = "DAILY FREE QUOTA & GOOGLE PLAY BILLING",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = AmberFallacy
                 )
                 Text(
-                    text = "All purchases—including the Monthly Sparring Pass, lifetime Crucible unlock, and consumable Battle Credit packs—are processed strictly by Google Play. Manage or cancel subscriptions anytime in Google Play Store > Subscriptions.",
+                    text = "Challengers receive 8 free AI sparring turns each UTC day, or can continue anytime using earned Sparring Credits (10 CR/turn). The Monthly Sparring Pass ($4.99/mo), lifetime Crucible unlock ($2.99), and consumable Credit packs are processed strictly by Google Play and verified server-side. Manage or cancel subscriptions anytime in Google Play Store > Subscriptions.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -1159,6 +1162,262 @@ fun PrivacyAndPlayInfoDialog(
             }
         }
     )
+}
+
+@Composable
+fun TurnQuotaPaywallDialog(
+    profile: ColosseumProfile,
+    billingState: BillingUiState,
+    hasPendingInput: Boolean,
+    onSpendCreditsForTurn: () -> Unit,
+    onPurchaseMonthlyPass: () -> Unit,
+    onPurchaseCredits100: () -> Unit,
+    onPurchaseCredits500: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isPending = billingState.isPurchasePending
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = ObsidianSurface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.5.dp, AmberFallacy.copy(alpha = 0.85f)),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 520.dp)
+                .testTag("turn_quota_paywall_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                profile.isSubscribed -> "PASS ACTIVE • UNLIMITED SPARRING"
+                                profile.hasRemainingFreeTurns ->
+                                    "${profile.remainingFreeTurnsToday}/${profile.dailyFreeTurnsLimit} FREE TURNS LEFT TODAY"
+                                else -> "DAILY FREE LIMIT REACHED"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            color = if (profile.isSubscribed) SageCalm else AmberFallacy
+                        )
+                        Text(
+                            text = if (hasPendingInput) {
+                                "Your premise is queued. Spend 10 Sparring Credits or unlock the Monthly Pass to fire immediately."
+                            } else {
+                                "Free challengers receive ${profile.dailyFreeTurnsLimit} AI turns per UTC day. Upgrade for unlimited dialectic."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("quota_dismiss_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.quota_modal_dismiss),
+                            tint = TextSecondary
+                        )
+                    }
+                }
+
+                // Monthly Sparring Pass Hero Card
+                Surface(
+                    color = AmberFallacy.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, AmberFallacy.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = AmberFallacy,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "MONTHLY SPARRING PASS • ${billingState.displayPassPrice}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Black,
+                                color = AmberFallacy
+                            )
+                        }
+                        Text(
+                            text = "• Unlimited daily AI turns (Sage + Crucible Duels)\n" +
+                                "• Full Crucible Chambers & Axiom Board unlocked\n" +
+                                "• Priority AI Gateway routing + 25% bonus Credits\n" +
+                                "• 50% discount on founding Philosophical Orders",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary
+                        )
+                        Button(
+                            onClick = onPurchaseMonthlyPass,
+                            enabled = !profile.isSubscribed && !isPending,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AmberFallacy,
+                                contentColor = ObsidianBg,
+                                disabledContainerColor = ObsidianElevated,
+                                disabledContentColor = TextMuted
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("quota_buy_pass_button")
+                        ) {
+                            Text(
+                                text = when {
+                                    profile.isSubscribed -> "Monthly Pass Active"
+                                    isPending -> "Google Play Checkout Pending…"
+                                    else -> "Subscribe • ${billingState.displayPassPrice}"
+                                },
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+                }
+
+                if (!profile.isSubscribed && hasPendingInput) {
+                    Button(
+                        onClick = onSpendCreditsForTurn,
+                        enabled = profile.canAffordCreditTurn && !isPending,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CrimsonAccent,
+                            contentColor = ObsidianBg,
+                            disabledContainerColor = ObsidianElevated,
+                            disabledContentColor = TextMuted
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("quota_spend_credits_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (profile.canAffordCreditTurn) {
+                                "Spend ${ColosseumProfile.CREDIT_COST_PER_EXTRA_TURN} CR & Send (${profile.credits} CR left)"
+                            } else {
+                                "Need ${ColosseumProfile.CREDIT_COST_PER_EXTRA_TURN} CR to Send (${profile.credits} CR left)"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = ObsidianBorder)
+
+                Text(
+                    text = "OR TOP UP SPARRING CREDITS (${profile.credits} CR AVAILABLE)",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = CobaltJudo
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onPurchaseCredits100,
+                        enabled = !isPending,
+                        border = BorderStroke(1.dp, CobaltJudo.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("quota_buy_100_button")
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "100 CR",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = billingState.display100Price,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CobaltJudo
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onPurchaseCredits500,
+                        enabled = !isPending,
+                        border = BorderStroke(1.dp, AmberFallacy.copy(alpha = 0.8f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("quota_buy_500_button")
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "500 CR",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = billingState.display500Price,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberFallacy
+                            )
+                        }
+                    }
+                }
+
+                billingState.statusMessage?.takeIf { it.isNotBlank() }?.let { status ->
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberFallacy
+                    )
+                }
+
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(
+                        text = if (hasPendingInput) "Wait for Daily UTC Reset" else "Close",
+                        color = TextSecondary
+                    )
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

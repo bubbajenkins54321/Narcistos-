@@ -429,12 +429,57 @@ class ExampleRobolectricTest {
         assertEquals("OpenRouter", secondResult.gatewayProvider)
         assertEquals(listOf("groq", "openrouter"), callsSecond)
 
-        // 3. Groq returns null and OpenRouter returns malformed JSON -> Gemini fallback succeeds
+        // 3. Groq fails, OpenRouter fails -> Vercel AI succeeds (skips Eden AI & Gemini)
+        val callsVercel = mutableListOf<String>()
+        val vercelClient = NarcistosAiClient(
+            groqCaller = { callsVercel += "groq"; null },
+            openRouterCaller = { callsVercel += "openrouter"; error("OpenRouter 429") },
+            vercelAiCaller = { callsVercel += "vercel"; validJson("From Vercel AI") },
+            edenAiCaller = { callsVercel += "edenai"; validJson("From Eden AI") },
+            geminiCaller = { callsVercel += "gemini"; validJson("From Gemini") }
+        )
+        val vercelResult = vercelClient.evaluateTurn(
+            userMessage = "Test premise",
+            recentHistory = emptyList(),
+            currentArenaLevel = 1,
+            turnsAtLevel = 0,
+            personalityDial = 3,
+            mode = NarcistosMode.ARENA_SPARRING,
+            unfilteredLanguage = false
+        )
+        assertEquals("From Vercel AI", vercelResult.reply)
+        assertEquals("Vercel AI", vercelResult.gatewayProvider)
+        assertEquals(listOf("groq", "openrouter", "vercel"), callsVercel)
+
+        // 4. Groq, OpenRouter, Vercel AI fail -> Eden AI succeeds (skips Gemini)
+        val callsEden = mutableListOf<String>()
+        val edenClient = NarcistosAiClient(
+            groqCaller = { callsEden += "groq"; null },
+            openRouterCaller = { callsEden += "openrouter"; null },
+            vercelAiCaller = { callsEden += "vercel"; error("Vercel timeout") },
+            edenAiCaller = { callsEden += "edenai"; validJson("From Eden AI") },
+            geminiCaller = { callsEden += "gemini"; validJson("From Gemini") }
+        )
+        val edenResult = edenClient.evaluateTurn(
+            userMessage = "Test premise",
+            recentHistory = emptyList(),
+            currentArenaLevel = 1,
+            turnsAtLevel = 0,
+            personalityDial = 3,
+            mode = NarcistosMode.ARENA_SPARRING,
+            unfilteredLanguage = false
+        )
+        assertEquals("From Eden AI", edenResult.reply)
+        assertEquals("Eden AI", edenResult.gatewayProvider)
+        assertEquals(listOf("groq", "openrouter", "vercel", "edenai"), callsEden)
+
+        // 5. All four gateways fail or return invalid JSON -> Gemini fallback succeeds
         val callsThird = mutableListOf<String>()
         val thirdClient = NarcistosAiClient(
             groqCaller = { callsThird += "groq"; null },
             openRouterCaller = { callsThird += "openrouter"; "not valid json" },
-            edenAiCaller = { callsThird += "proxy"; null },
+            vercelAiCaller = { callsThird += "vercel"; null },
+            edenAiCaller = { callsThird += "edenai"; null },
             geminiCaller = { callsThird += "gemini"; validJson("From Gemini") }
         )
         val thirdResult = thirdClient.evaluateTurn(
@@ -448,7 +493,7 @@ class ExampleRobolectricTest {
         )
         assertEquals("From Gemini", thirdResult.reply)
         assertEquals("Gemini", thirdResult.gatewayProvider)
-        assertEquals(listOf("groq", "openrouter", "proxy", "gemini"), callsThird)
+        assertEquals(listOf("groq", "openrouter", "vercel", "edenai", "gemini"), callsThird)
     }
 
     @Test
@@ -655,8 +700,10 @@ class ExampleRobolectricTest {
     fun `view model sendDuelArgument uses AI evaluation and surfaces errors without faking rebuttals`() = runTest {
         val voiceEngine = com.example.voice.NarcistosVoiceEngine(context)
         val failingClient = NarcistosAiClient(
-            edenAiCaller = { error("EdenAI offline") },
+            groqCaller = { error("Groq offline") },
             openRouterCaller = { error("OpenRouter offline") },
+            vercelAiCaller = { error("Vercel AI offline") },
+            edenAiCaller = { error("EdenAI offline") },
             geminiCaller = { error("Gemini offline") }
         )
         val viewModel = com.example.ui.SparringViewModel(
@@ -1409,5 +1456,95 @@ class ExampleRobolectricTest {
             controller.pause().stop().destroy()
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
         }
+    }
+
+    @Test
+    fun `daily turn quota enforces 8 free turns, UTC rollover, credit spending, refunds, and pass bypass`() = runTest {
+        val day2Ms = System.currentTimeMillis()
+        val day1Ms = day2Ms - 86_400_000L
+
+        // Consume all 8 free turns on Day 1
+        repeat(com.example.data.colosseum.ColosseumProfile.DAILY_FREE_SPARRING_TURNS) { idx ->
+            val res = repository.consumeTurnQuota(spendCreditsIfNeeded = false, nowMs = day1Ms)
+            assertTrue("Expected turn ${idx + 1} allowed", res is com.example.data.local.TurnConsumptionResult.Allowed)
+            val allowed = res as com.example.data.local.TurnConsumptionResult.Allowed
+            assertTrue(allowed.usedFreeTurn)
+            assertEquals(0, allowed.spentCredits)
+            assertFalse(allowed.isUnlimitedPass)
+        }
+
+        // 9th turn without credit spend is Exhausted
+        val exhausted = repository.consumeTurnQuota(spendCreditsIfNeeded = false, nowMs = day1Ms)
+        assertTrue(exhausted is com.example.data.local.TurnConsumptionResult.Exhausted)
+
+        // With spendCreditsIfNeeded = true, spends 10 CR (50 -> 40)
+        val paidTurn = repository.consumeTurnQuota(spendCreditsIfNeeded = true, nowMs = day1Ms)
+        assertTrue(paidTurn is com.example.data.local.TurnConsumptionResult.Allowed)
+        val paidAllowed = paidTurn as com.example.data.local.TurnConsumptionResult.Allowed
+        assertFalse(paidAllowed.usedFreeTurn)
+        assertEquals(10, paidAllowed.spentCredits)
+        assertEquals(40, repository.colosseumProfile.first().credits)
+
+        // Refunding restores the 10 CR back to 50 CR
+        repository.refundTurnQuota(paidAllowed, nowMs = day1Ms)
+        assertEquals(50, repository.colosseumProfile.first().credits)
+
+        // Rolling into next UTC day resets free turns back to 8/8
+        val day2Turn = repository.consumeTurnQuota(spendCreditsIfNeeded = false, nowMs = day2Ms)
+        assertTrue(day2Turn is com.example.data.local.TurnConsumptionResult.Allowed)
+        assertEquals(1, repository.colosseumProfile.first().dailyFreeTurnsUsed)
+        assertEquals(7, repository.colosseumProfile.first().remainingFreeTurnsToday)
+
+        // Monthly Pass bypasses daily limit completely without deducting free turns or credits
+        repository.setPassSubscribed(true)
+        val passTurn = repository.consumeTurnQuota(spendCreditsIfNeeded = false, nowMs = day2Ms)
+        assertTrue(passTurn is com.example.data.local.TurnConsumptionResult.Allowed)
+        assertTrue((passTurn as com.example.data.local.TurnConsumptionResult.Allowed).isUnlimitedPass)
+        assertEquals(50, repository.colosseumProfile.first().credits)
+    }
+
+    @Test
+    fun `turn quota paywall dialog renders upgrade and credit spend CTAs and dispatches clicks`() {
+        var spendClicked = false
+        var passClicked = false
+        var buy100Clicked = false
+        var buy500Clicked = false
+        var dismissed = false
+
+        composeTestRule.setContent {
+            NarcistosTheme {
+                com.example.ui.TurnQuotaPaywallDialog(
+                    profile = com.example.data.colosseum.ColosseumProfile(
+                        credits = 40,
+                        dailyFreeTurnsUsed = 8
+                    ),
+                    billingState = com.example.billing.BillingUiState(),
+                    hasPendingInput = true,
+                    onSpendCreditsForTurn = { spendClicked = true },
+                    onPurchaseMonthlyPass = { passClicked = true },
+                    onPurchaseCredits100 = { buy100Clicked = true },
+                    onPurchaseCredits500 = { buy500Clicked = true },
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("turn_quota_paywall_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithText("DAILY FREE LIMIT REACHED").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("quota_buy_pass_button").performScrollTo().performClick()
+        assertTrue(passClicked)
+
+        composeTestRule.onNodeWithTag("quota_spend_credits_button").performScrollTo().performClick()
+        assertTrue(spendClicked)
+
+        composeTestRule.onNodeWithTag("quota_buy_100_button").performScrollTo().performClick()
+        assertTrue(buy100Clicked)
+
+        composeTestRule.onNodeWithTag("quota_buy_500_button").performScrollTo().performClick()
+        assertTrue(buy500Clicked)
+
+        composeTestRule.onNodeWithTag("quota_dismiss_button").performClick()
+        assertTrue(dismissed)
     }
 }

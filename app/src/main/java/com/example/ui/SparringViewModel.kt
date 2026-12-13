@@ -35,6 +35,7 @@ import com.example.data.local.NarcistosDatabase
 import com.example.data.local.NarcistosPreferences
 import com.example.data.local.OrderActionStatus
 import com.example.data.local.SparringRepository
+import com.example.data.local.TurnConsumptionResult
 import com.example.data.local.UserPreferencesDataStore
 import com.example.voice.NarcistosVoiceEngine
 import com.example.voice.VoiceUiState
@@ -89,7 +90,10 @@ data class SparringUiState(
     val marketNotice: String? = null,
     val billingState: BillingUiState = BillingUiState(),
     val isDialecticalShieldArmed: Boolean = false,
-    val isSocraticLensArmed: Boolean = false
+    val isSocraticLensArmed: Boolean = false,
+    val showTurnQuotaPaywall: Boolean = false,
+    val pendingQuotaInput: String? = null,
+    val isPendingQuotaDuel: Boolean = false
 ) {
     val isLockedOut: Boolean
         get() = arenaRulesLevel >= 10 && lockoutRemainingSeconds > 0
@@ -112,6 +116,9 @@ class SparringViewModel(
     private val selectedSessionForReview = MutableStateFlow<DebateSessionEntity?>(null)
     private val isDialecticalShieldArmed = MutableStateFlow(false)
     private val isSocraticLensArmed = MutableStateFlow(false)
+    private val showTurnQuotaPaywall = MutableStateFlow(false)
+    private val pendingQuotaInput = MutableStateFlow<String?>(null)
+    private val isPendingQuotaDuel = MutableStateFlow(false)
 
     private var activeTurnJob: Job? = null
     private var liveAutoListenJob: Job? = null
@@ -137,7 +144,10 @@ class SparringViewModel(
             repository.sessions,
             selectedSessionForReview,
             isDialecticalShieldArmed,
-            isSocraticLensArmed
+            isSocraticLensArmed,
+            showTurnQuotaPaywall,
+            pendingQuotaInput,
+            isPendingQuotaDuel
         )
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -159,6 +169,9 @@ class SparringViewModel(
         val selectedSession = values[14] as? DebateSessionEntity
         val shieldArmed = values[15] as Boolean
         val lensArmed = values[16] as Boolean
+        val quotaPaywall = values[17] as Boolean
+        val pendingInput = values[18] as? String
+        val pendingIsDuel = values[19] as Boolean
 
         val behavioralHealth = computeArenaBehavioralHealth(
             messages = messages,
@@ -193,7 +206,10 @@ class SparringViewModel(
             marketNotice = marketMsg,
             billingState = billing,
             isDialecticalShieldArmed = shieldArmed,
-            isSocraticLensArmed = lensArmed
+            isSocraticLensArmed = lensArmed,
+            showTurnQuotaPaywall = quotaPaywall,
+            pendingQuotaInput = pendingInput,
+            isPendingQuotaDuel = pendingIsDuel
         )
     }.stateIn(
         scope = viewModelScope,
@@ -207,15 +223,30 @@ class SparringViewModel(
         }
         billingManager?.let { manager ->
             viewModelScope.launch {
+                manager.purchasedCreditsEvents.collect { creditsToAdd ->
+                    repository.addCredits(creditsToAdd)
+                    if (showTurnQuotaPaywall.value) {
+                        marketNotice.value = "Added $creditsToAdd Sparring Credits!"
+                    }
+                }
+            }
+            viewModelScope.launch {
                 manager.state.collect { billing ->
                     if (billing.hasSyncedWithPlayStore) {
-                        val currentAccess = repository.colosseumProfile.first().hasCrucibleAccess
-                        if (currentAccess != billing.hasCrucibleAccess) {
-                            repository.setCrucibleAccess(billing.hasCrucibleAccess)
-                            axiomNotice.value = if (billing.hasCrucibleAccess) {
+                        val currentProfile = repository.colosseumProfile.first()
+                        val effectiveCrucible = billing.hasCrucibleAccess || billing.isPassSubscribed
+                        if (currentProfile.hasCrucibleAccess != effectiveCrucible) {
+                            repository.setCrucibleAccess(effectiveCrucible)
+                            axiomNotice.value = if (effectiveCrucible) {
                                 "The Crucible unlocked via Google Play!"
                             } else {
                                 "Crucible access not active on this Google Play account."
+                            }
+                        }
+                        if (currentProfile.isSubscribed != billing.isPassSubscribed) {
+                            repository.setPassSubscribed(billing.isPassSubscribed)
+                            if (billing.isPassSubscribed && showTurnQuotaPaywall.value) {
+                                showTurnQuotaPaywall.value = false
                             }
                         }
                     }
@@ -302,6 +333,10 @@ class SparringViewModel(
     }
 
     fun submitUserMessage(userText: String) {
+        submitUserMessageInternal(userText, allowCreditSpend = false)
+    }
+
+    private fun submitUserMessageInternal(userText: String, allowCreditSpend: Boolean) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
         if (uiState.value.isLockedOut) return
@@ -309,22 +344,38 @@ class SparringViewModel(
 
         liveAutoListenJob?.cancel()
         activeTurnJob?.cancel()
+        aiTurnState.value = AiTurnState.Evaluating
 
         activeTurnJob = viewModelScope.launch {
             val currentBoundary = repository.getCurrentBoundaryState()
             if (currentBoundary.arenaLevel >= 10 &&
                 repository.computeRemainingLockoutSeconds(currentBoundary) > 0
             ) {
+                aiTurnState.value = AiTurnState.Idle
                 return@launch
             }
 
+            val quotaResult = repository.consumeTurnQuota(spendCreditsIfNeeded = allowCreditSpend)
+            if (quotaResult !is TurnConsumptionResult.Allowed) {
+                aiTurnState.value = AiTurnState.Idle
+                if (isLiveConversationActive.value) {
+                    stopLiveConversation()
+                }
+                pendingQuotaInput.value = trimmed
+                isPendingQuotaDuel.value = false
+                showTurnQuotaPaywall.value = true
+                return@launch
+            }
+
+            pendingQuotaInput.value = null
+            showTurnQuotaPaywall.value = false
             repository.appendUserMessage(trimmed)
-            aiTurnState.value = AiTurnState.Evaluating
 
             try {
                 val prefs = repository.preferences.first()
                 val recentMessages = repository.messages.first()
                 val profile = repository.colosseumProfile.first()
+                val routingTier = if (profile.isSubscribed) "pass" else "free"
 
                 val result = aiClient.evaluateTurn(
                     userMessage = trimmed,
@@ -334,7 +385,8 @@ class SparringViewModel(
                     personalityDial = prefs.personalityDial,
                     mode = prefs.mode,
                     unfilteredLanguage = prefs.unfilteredLanguageEnabled,
-                    archetype = prefs.philosophicalArchetype
+                    archetype = prefs.philosophicalArchetype,
+                    tier = routingTier
                 )
 
                 val shieldBlocked = isDialecticalShieldArmed.value && result.arenaDelta > 0
@@ -395,22 +447,50 @@ class SparringViewModel(
                     scheduleLiveListeningResume(delayMs = LIVE_ECHO_SETTLE_DELAY_MS)
                 }
             } catch (e: TimeoutCancellationException) {
+                repository.refundTurnQuota(quotaResult)
                 Log.e(TAG, "AI turn timed out", e)
                 aiTurnState.value = AiTurnState.Error(
                     message = "Cynical Sage timed out. Please try again.",
                     failedInput = trimmed
                 )
             } catch (e: CancellationException) {
+                repository.refundTurnQuota(quotaResult)
                 if (aiTurnState.value is AiTurnState.Evaluating) {
                     aiTurnState.value = AiTurnState.Idle
                 }
                 throw e
             } catch (e: Exception) {
+                repository.refundTurnQuota(quotaResult)
                 Log.e(TAG, "AI turn failed", e)
                 aiTurnState.value = AiTurnState.Error(
                     message = e.localizedMessage ?: "Unknown cognitive turbulence",
                     failedInput = trimmed
                 )
+            }
+        }
+    }
+
+    fun openTurnQuotaPaywall() {
+        showTurnQuotaPaywall.value = true
+    }
+
+    fun dismissTurnQuotaPaywall() {
+        showTurnQuotaPaywall.value = false
+        pendingQuotaInput.value = null
+        isPendingQuotaDuel.value = false
+    }
+
+    fun confirmSpendCreditsForPendingTurn() {
+        val pending = pendingQuotaInput.value
+        val isDuel = isPendingQuotaDuel.value
+        showTurnQuotaPaywall.value = false
+        pendingQuotaInput.value = null
+        isPendingQuotaDuel.value = false
+        if (!pending.isNullOrBlank()) {
+            if (isDuel) {
+                sendDuelArgumentInternal(pending, allowCreditSpend = true)
+            } else {
+                submitUserMessageInternal(pending, allowCreditSpend = true)
             }
         }
     }
@@ -849,6 +929,10 @@ class SparringViewModel(
     }
 
     fun sendDuelArgument(userArgument: String) {
+        sendDuelArgumentInternal(userArgument, allowCreditSpend = false)
+    }
+
+    private fun sendDuelArgumentInternal(userArgument: String, allowCreditSpend: Boolean) {
         val trimmed = userArgument.trim()
         if (trimmed.isEmpty()) return
         val duel = activeDuel.value ?: return
@@ -865,8 +949,21 @@ class SparringViewModel(
         )
 
         viewModelScope.launch {
+            val quotaResult = repository.consumeTurnQuota(spendCreditsIfNeeded = allowCreditSpend)
+            if (quotaResult !is TurnConsumptionResult.Allowed) {
+                activeDuel.value = activeDuel.value?.copy(isEvaluatingTurn = false)
+                pendingQuotaInput.value = trimmed
+                isPendingQuotaDuel.value = true
+                showTurnQuotaPaywall.value = true
+                return@launch
+            }
+
+            pendingQuotaInput.value = null
+            showTurnQuotaPaywall.value = false
+
             try {
                 val profile = repository.colosseumProfile.first()
+                val routingTier = if (profile.isSubscribed) "pass" else "free"
                 val personaSubtitle = duel.persona?.let {
                     "${duel.room.subtitle} • Archetype: ${it.archetype} (${it.styleSummary})"
                 } ?: duel.room.subtitle
@@ -880,7 +977,8 @@ class SparringViewModel(
                     round = round,
                     maxRounds = duel.maxRounds,
                     priorTurnsSummary = priorSummary,
-                    userArgument = trimmed
+                    userArgument = trimmed,
+                    tier = routingTier
                 )
 
                 val lensBoost = if (isSocraticLensArmed.value) {
@@ -954,14 +1052,17 @@ class SparringViewModel(
                     errorMessage = null
                 )
             } catch (e: TimeoutCancellationException) {
+                repository.refundTurnQuota(quotaResult)
                 Log.e(TAG, "Duel turn timed out", e)
                 activeDuel.value = activeDuel.value?.copy(
                     isEvaluatingTurn = false,
                     errorMessage = "Battle evaluation timed out. Submit your strike again."
                 )
             } catch (e: CancellationException) {
+                repository.refundTurnQuota(quotaResult)
                 throw e
             } catch (e: Exception) {
+                repository.refundTurnQuota(quotaResult)
                 Log.e(TAG, "Duel turn failed", e)
                 activeDuel.value = activeDuel.value?.copy(
                     isEvaluatingTurn = false,
@@ -1127,16 +1228,7 @@ class SparringViewModel(
                     val repo = SparringRepository(db.sparringDao(), prefs)
                     val aiClient = NarcistosAiClient()
                     val voiceEngine = NarcistosVoiceEngine(appContext)
-                    val coroutineScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
-                    val billingManager = ColosseumBillingManager(
-                        context = appContext,
-                        onCreditsPurchased = { amount ->
-                            coroutineScope.launch { repo.addCredits(amount) }
-                        },
-                        onSubscriptionUpdated = { isSub ->
-                            coroutineScope.launch { repo.setPassSubscribed(isSub) }
-                        }
-                    )
+                    val billingManager = ColosseumBillingManager(context = appContext)
                     return SparringViewModel(repo, aiClient, voiceEngine, billingManager) as T
                 }
             }

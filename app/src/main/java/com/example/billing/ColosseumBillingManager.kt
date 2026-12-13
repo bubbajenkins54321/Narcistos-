@@ -20,8 +20,12 @@ import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -104,6 +108,9 @@ class ColosseumBillingManager(
 
     private val _state = MutableStateFlow(BillingUiState())
     val state: StateFlow<BillingUiState> = _state.asStateFlow()
+
+    private val _purchasedCreditsEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
+    val purchasedCreditsEvents: SharedFlow<Int> = _purchasedCreditsEvents.asSharedFlow()
 
     private val productDetailsMap = ConcurrentHashMap<String, ProductDetails>()
 
@@ -624,6 +631,7 @@ class ColosseumBillingManager(
         client.consumeAsync(consumeParams) { billingResult, _ ->
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                 val creditsToAdd = creditsForProductId(productId)
+                _purchasedCreditsEvents.tryEmit(creditsToAdd)
                 onCreditsPurchased?.invoke(creditsToAdd)
                 _state.update {
                     it.copy(
@@ -721,6 +729,7 @@ class ColosseumBillingManager(
 
     fun release() {
         isReleased = true
+        ioScope.cancel()
         runCatching {
             billingClient?.endConnection()
         }

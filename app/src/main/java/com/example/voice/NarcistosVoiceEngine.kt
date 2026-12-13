@@ -43,7 +43,7 @@ data class VoiceUiState(
     val isSttBundled: Boolean = false,
     val isEmbeddedSttActive: Boolean = false,
     val sttStatus: EmbeddedTtsStatus = EmbeddedTtsStatus.UNINITIALIZED,
-    val activeEngineLabel: String = "Sherpa-ONNX Ready",
+    val activeEngineLabel: String = "Android System Voice",
     val partialTranscript: String = "",
     val availableVoices: List<VoiceOption> = emptyList(),
     val voiceError: String? = null
@@ -166,15 +166,15 @@ class NarcistosVoiceEngine(
             return state.activeEngineLabel
         }
         if (lastEngineMode == VoiceEngineMode.SYSTEM_TTS) {
-            return if (isSystemTtsInitialized) "Android System TTS Active" else "Initializing System TTS…"
+            return if (isSystemTtsInitialized) "Android System Voice" else "Initializing System Voice…"
         }
         return when {
             state.embeddedStatus == EmbeddedTtsStatus.READY -> "Sherpa-ONNX (Kokoro + Zipformer)"
             state.embeddedStatus == EmbeddedTtsStatus.PREPARING -> "Loading Kokoro INT8…"
             state.isKokoroBundled && state.embeddedStatus != EmbeddedTtsStatus.FAILED_FALLBACK ->
                 "Sherpa-ONNX Ready"
-            isSystemTtsInitialized -> "System TTS Fallback"
-            else -> "Initializing Speech Engine…"
+            isSystemTtsInitialized -> "Android System Voice"
+            else -> "Initializing Voice Engine…"
         }
     }
 

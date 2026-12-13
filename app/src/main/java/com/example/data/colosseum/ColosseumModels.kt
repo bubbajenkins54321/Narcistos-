@@ -531,7 +531,9 @@ data class ColosseumProfile(
     val insightTokens: Int = 0,
     val isSubscribed: Boolean = false,
     val currentOrder: PhilosophicalOrder? = null,
-    val customAxioms: List<AxiomChallenge> = emptyList()
+    val customAxioms: List<AxiomChallenge> = emptyList(),
+    val dailyFreeTurnsUsed: Int = 0,
+    val dailyFreeTurnsLimit: Int = DAILY_FREE_SPARRING_TURNS
 ) {
     val rankTitle: String
         get() = ColosseumRanks.rankTitleForLevel(level)
@@ -563,6 +565,20 @@ data class ColosseumProfile(
         } else {
             DefaultPhilosophicalOrders.FOUND_ORDER_COST_CREDITS
         }
+
+    val remainingFreeTurnsToday: Int
+        get() = if (isSubscribed) Int.MAX_VALUE else (dailyFreeTurnsLimit - dailyFreeTurnsUsed).coerceAtLeast(0)
+
+    val hasRemainingFreeTurns: Boolean
+        get() = isSubscribed || dailyFreeTurnsUsed < dailyFreeTurnsLimit
+
+    val canAffordCreditTurn: Boolean
+        get() = credits >= CREDIT_COST_PER_EXTRA_TURN
+
+    companion object {
+        const val DAILY_FREE_SPARRING_TURNS = 8
+        const val CREDIT_COST_PER_EXTRA_TURN = 10
+    }
 }
 
 data class DuelTurn(

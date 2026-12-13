@@ -38,7 +38,8 @@ class NarcistosAiClient(
     private val openRouterCaller: (suspend (String) -> String?)? = null,
     private val edenAiCaller: (suspend (String) -> String?)? = null,
     private val geminiCaller: (suspend (String) -> String?)? = null,
-    private val duelAiCaller: (suspend (String) -> String?)? = null
+    private val duelAiCaller: (suspend (String) -> String?)? = null,
+    private val vercelAiCaller: (suspend (String) -> String?)? = null
 ) {
 
     private val responseSchema = Schema.obj(
@@ -145,7 +146,8 @@ class NarcistosAiClient(
         personalityDial: Int,
         mode: NarcistosMode,
         unfilteredLanguage: Boolean,
-        archetype: PhilosophicalArchetype = PhilosophicalArchetype.DIOGENES
+        archetype: PhilosophicalArchetype = PhilosophicalArchetype.DIOGENES,
+        tier: String = "free"
     ): NarcistosTurnResult {
         val dialProfile = DialProfiles.forLevel(personalityDial)
         val historyBlock = recentHistory.takeLast(10).joinToString(separator = "\n") { msg ->
@@ -183,6 +185,7 @@ class NarcistosAiClient(
         return runProviderCascade(
             promptText = promptText,
             systemInstruction = SYSTEM_INSTRUCTION,
+            tier = tier,
             primaryGeminiModel = { primaryTurnModel },
             fallbackGeminiModel = { fallbackTurnModel },
             parser = ::parseTurnResult
@@ -198,7 +201,8 @@ class NarcistosAiClient(
         round: Int,
         maxRounds: Int,
         priorTurnsSummary: String,
-        userArgument: String
+        userArgument: String,
+        tier: String = "free"
     ): DuelTurnEvaluation {
         val promptText = buildString {
             appendLine("[THE CRUCIBLE DUEL CONTEXT]")
@@ -230,6 +234,7 @@ class NarcistosAiClient(
         return runProviderCascade(
             promptText = promptText,
             systemInstruction = DUEL_SYSTEM_INSTRUCTION,
+            tier = tier,
             primaryGeminiModel = { primaryDuelModel },
             fallbackGeminiModel = { fallbackDuelModel },
             parser = ::parseDuelTurnResult
@@ -239,28 +244,43 @@ class NarcistosAiClient(
     private suspend fun <T> runProviderCascade(
         promptText: String,
         systemInstruction: String,
+        tier: String = "free",
         primaryGeminiModel: () -> GenerativeModel,
         fallbackGeminiModel: () -> GenerativeModel,
         parser: (String, String) -> T
     ): T {
         val canUseProxy = resolveProxyUrl() != null
-        val prefetchedAppCheckToken = if (canUseProxy && (groqCaller == null || openRouterCaller == null || edenAiCaller == null)) {
-            fetchAppCheckToken()
-        } else {
-            null
+        var cachedAppCheckToken: String? = null
+        var appCheckAttempted = false
+        suspend fun getProxyToken(): String? {
+            if (!canUseProxy) return null
+            if (!appCheckAttempted) {
+                appCheckAttempted = true
+                cachedAppCheckToken = fetchAppCheckToken()
+            }
+            return cachedAppCheckToken?.takeIf { it.isNotBlank() }
         }
 
         // Tier 1: Groq API via App Check-verified Cloud Proxy (High throughput, fast free-tier RPS)
-        if (groqCaller != null || !prefetchedAppCheckToken.isNullOrBlank()) {
+        if (groqCaller != null || canUseProxy) {
             try {
-                val groqRaw = withTimeout(GROQ_TIMEOUT_MS) {
-                    groqCaller?.invoke(promptText)
-                        ?: callBackendProxy(
-                            provider = "groq",
-                            systemInstruction = systemInstruction,
-                            prompt = promptText,
-                            preFetchedToken = prefetchedAppCheckToken
-                        )
+                val groqRaw = if (groqCaller != null) {
+                    withTimeout(GROQ_TIMEOUT_MS) { groqCaller.invoke(promptText) }
+                } else {
+                    val token = getProxyToken()
+                    if (token != null) {
+                        withTimeout(GROQ_TIMEOUT_MS) {
+                            callBackendProxy(
+                                provider = "groq",
+                                systemInstruction = systemInstruction,
+                                prompt = promptText,
+                                tier = tier,
+                                preFetchedToken = token
+                            )
+                        }
+                    } else {
+                        null
+                    }
                 }
                 if (!groqRaw.isNullOrBlank()) {
                     return parser(groqRaw, "Groq")
@@ -278,16 +298,25 @@ class NarcistosAiClient(
         }
 
         // Tier 2: OpenRouter API via App Check-verified Cloud Proxy (Aggregated free/budget models)
-        if (openRouterCaller != null || !prefetchedAppCheckToken.isNullOrBlank()) {
+        if (openRouterCaller != null || canUseProxy) {
             try {
-                val openRouterRaw = withTimeout(OPENROUTER_TIMEOUT_MS) {
-                    openRouterCaller?.invoke(promptText)
-                        ?: callBackendProxy(
-                            provider = "openrouter",
-                            systemInstruction = systemInstruction,
-                            prompt = promptText,
-                            preFetchedToken = prefetchedAppCheckToken
-                        )
+                val openRouterRaw = if (openRouterCaller != null) {
+                    withTimeout(OPENROUTER_TIMEOUT_MS) { openRouterCaller.invoke(promptText) }
+                } else {
+                    val token = getProxyToken()
+                    if (token != null) {
+                        withTimeout(OPENROUTER_TIMEOUT_MS) {
+                            callBackendProxy(
+                                provider = "openrouter",
+                                systemInstruction = systemInstruction,
+                                prompt = promptText,
+                                tier = tier,
+                                preFetchedToken = token
+                            )
+                        }
+                    } else {
+                        null
+                    }
                 }
                 if (!openRouterRaw.isNullOrBlank()) {
                     return parser(openRouterRaw, "OpenRouter")
@@ -295,43 +324,88 @@ class NarcistosAiClient(
             } catch (e: CancellationException) {
                 if (e is TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
-                    Log.w(TAG, "OpenRouter Tier 2 timed out after ${OPENROUTER_TIMEOUT_MS}ms, falling back to Gemini", e)
+                    Log.w(TAG, "OpenRouter Tier 2 timed out after ${OPENROUTER_TIMEOUT_MS}ms, falling back to Vercel AI", e)
                 } else {
                     throw e
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "OpenRouter Tier 2 failed, falling back to Gemini", e)
+                Log.w(TAG, "OpenRouter Tier 2 failed, falling back to Vercel AI", e)
             }
         }
 
-        // Tier 3: Secure Cloud Function Backend Proxy (EdenAI / fallback)
-        if (edenAiCaller != null || !prefetchedAppCheckToken.isNullOrBlank()) {
+        // Tier 3: Vercel AI Gateway via App Check-verified Cloud Proxy
+        if (vercelAiCaller != null || canUseProxy) {
             try {
-                val proxyRaw = withTimeout(PRIMARY_PROXY_TIMEOUT_MS) {
-                    edenAiCaller?.invoke(promptText)
-                        ?: callBackendProxy(
-                            provider = "edenai",
-                            systemInstruction = systemInstruction,
-                            prompt = promptText,
-                            preFetchedToken = prefetchedAppCheckToken
-                        )
+                val vercelRaw = if (vercelAiCaller != null) {
+                    withTimeout(VERCEL_AI_TIMEOUT_MS) { vercelAiCaller.invoke(promptText) }
+                } else {
+                    val token = getProxyToken()
+                    if (token != null) {
+                        withTimeout(VERCEL_AI_TIMEOUT_MS) {
+                            callBackendProxy(
+                                provider = "vercel",
+                                systemInstruction = systemInstruction,
+                                prompt = promptText,
+                                tier = tier,
+                                preFetchedToken = token
+                            )
+                        }
+                    } else {
+                        null
+                    }
                 }
-                if (!proxyRaw.isNullOrBlank()) {
-                    return parser(proxyRaw, "Cloud Proxy")
+                if (!vercelRaw.isNullOrBlank()) {
+                    return parser(vercelRaw, "Vercel AI")
                 }
             } catch (e: CancellationException) {
                 if (e is TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
-                    Log.w(TAG, "Backend proxy timed out, falling back to Gemini", e)
+                    Log.w(TAG, "Vercel AI Tier 3 timed out after ${VERCEL_AI_TIMEOUT_MS}ms, falling back to Eden AI", e)
                 } else {
                     throw e
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Backend proxy failed, falling back to Gemini", e)
+                Log.w(TAG, "Vercel AI Tier 3 failed, falling back to Eden AI", e)
             }
         }
 
-        // Tier 4: Gemini via keyless Firebase AI Logic (App Check)
+        // Tier 4: Eden AI Gateway via App Check-verified Cloud Proxy
+        if (edenAiCaller != null || canUseProxy) {
+            try {
+                val edenRaw = if (edenAiCaller != null) {
+                    withTimeout(EDENAI_TIMEOUT_MS) { edenAiCaller.invoke(promptText) }
+                } else {
+                    val token = getProxyToken()
+                    if (token != null) {
+                        withTimeout(EDENAI_TIMEOUT_MS) {
+                            callBackendProxy(
+                                provider = "edenai",
+                                systemInstruction = systemInstruction,
+                                prompt = promptText,
+                                tier = tier,
+                                preFetchedToken = token
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                }
+                if (!edenRaw.isNullOrBlank()) {
+                    return parser(edenRaw, "Eden AI")
+                }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "Eden AI Tier 4 timed out after ${EDENAI_TIMEOUT_MS}ms, falling back to Gemini", e)
+                } else {
+                    throw e
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Eden AI Tier 4 failed, falling back to Gemini", e)
+            }
+        }
+
+        // Tier 5: Gemini via keyless Firebase AI Logic (App Check)
         return try {
             val geminiRaw: String? = if (geminiCaller != null) {
                 withTimeout(GEMINI_FALLBACK_TIMEOUT_MS) { geminiCaller.invoke(promptText) }
@@ -344,7 +418,7 @@ class NarcistosAiClient(
             }
 
             val finalJsonText = geminiRaw?.takeIf { it.isNotBlank() }
-                ?: throw IllegalStateException("Groq, OpenRouter, and Gemini fallback all returned empty responses.")
+                ?: throw IllegalStateException("Groq, OpenRouter, Vercel AI, Eden AI, and Gemini fallback all returned empty responses.")
             parser(finalJsonText, "Gemini")
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Gemini fallback timed out", e)
@@ -412,6 +486,7 @@ class NarcistosAiClient(
         provider: String,
         systemInstruction: String,
         prompt: String,
+        tier: String = "free",
         preFetchedToken: String? = null
     ): String? {
         val proxyUrl = resolveProxyUrl() ?: return null
@@ -437,6 +512,7 @@ class NarcistosAiClient(
                     put("provider", provider)
                     put("systemInstruction", systemInstruction)
                     put("prompt", prompt)
+                    put("tier", tier)
                     put("temperature", 0.8)
                 }
 
@@ -470,19 +546,21 @@ class NarcistosAiClient(
     private suspend fun fetchAppCheckToken(): String? {
         appCheckTokenProvider?.let { return it.invoke() }
         return runCatching {
-            suspendCancellableCoroutine { continuation ->
-                FirebaseAppCheck.getInstance().getAppCheckToken(false)
-                    .addOnSuccessListener { tokenResult ->
-                        if (continuation.isActive) {
-                            continuation.resume(tokenResult.token)
+            kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+                suspendCancellableCoroutine { continuation ->
+                    FirebaseAppCheck.getInstance().getAppCheckToken(false)
+                        .addOnSuccessListener { tokenResult ->
+                            if (continuation.isActive) {
+                                continuation.resume(tokenResult.token)
+                            }
                         }
-                    }
-                    .addOnFailureListener { error ->
-                        Log.w(TAG, "Failed to obtain App Check token for proxy", error)
-                        if (continuation.isActive) {
-                            continuation.resume(null)
+                        .addOnFailureListener { error ->
+                            Log.w(TAG, "Failed to obtain App Check token for proxy", error)
+                            if (continuation.isActive) {
+                                continuation.resume(null)
+                            }
                         }
-                    }
+                }
             }
         }.getOrNull()
     }
@@ -570,6 +648,8 @@ class NarcistosAiClient(
         private const val TAG = "NarcistosAiClient"
         private const val GROQ_TIMEOUT_MS = 14_000L
         private const val OPENROUTER_TIMEOUT_MS = 18_000L
+        private const val VERCEL_AI_TIMEOUT_MS = 20_000L
+        private const val EDENAI_TIMEOUT_MS = 25_000L
 
         private const val PROXY_REGION = "us-west2"
         private const val PROXY_FUNCTION_NAME = "narcistosAiProxy"

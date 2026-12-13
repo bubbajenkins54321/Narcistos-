@@ -68,4 +68,5 @@
     <string name="rules_modal_dismiss_cta">Return to Cynical Sage</string>
     <string name="cd_open_rules_modal">Open Rules of the Sage modal</string>
     <string name="cd_close_rules_modal">Close Rules of the Sage modal</string>
+    <string name="quota_modal_dismiss">Close daily turn quota dialog</string>
 </resources>

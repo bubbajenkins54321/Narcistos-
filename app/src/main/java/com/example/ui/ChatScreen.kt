@@ -358,7 +358,8 @@ fun ChatScreen(viewModel: SparringViewModel) {
                             onOpenHistorySidebar = {
                                 coroutineScope.launch { drawerState.open() }
                             },
-                            onArchetypeSelected = viewModel::setPhilosophicalArchetype
+                            onArchetypeSelected = viewModel::setPhilosophicalArchetype,
+                            onOpenTurnQuotaPaywall = viewModel::openTurnQuotaPaywall
                         )
                     },
                     bottomBar = {
@@ -381,7 +382,11 @@ fun ChatScreen(viewModel: SparringViewModel) {
                                 },
                                 onMicTap = handleMicClick,
                                 onToggleLiveConversation = handleLiveToggleClick,
-                                onInterrupt = handleInterruptClick
+                                onInterrupt = handleInterruptClick,
+                                remainingFreeTurns = uiState.colosseumProfile.remainingFreeTurnsToday,
+                                dailyFreeLimit = uiState.colosseumProfile.dailyFreeTurnsLimit,
+                                isPassSubscribed = uiState.colosseumProfile.isSubscribed,
+                                onOpenTurnQuotaPaywall = viewModel::openTurnQuotaPaywall
                             )
                         }
                     }
@@ -626,6 +631,25 @@ fun ChatScreen(viewModel: SparringViewModel) {
                 onDismiss = { showPrivacyInfoDialog = false }
             )
         }
+
+        if (uiState.showTurnQuotaPaywall) {
+            TurnQuotaPaywallDialog(
+                profile = uiState.colosseumProfile,
+                billingState = uiState.billingState,
+                hasPendingInput = !uiState.pendingQuotaInput.isNullOrBlank(),
+                onSpendCreditsForTurn = viewModel::confirmSpendCreditsForPendingTurn,
+                onPurchaseMonthlyPass = {
+                    context.findActivity()?.let { viewModel.purchaseMonthlyPass(it) }
+                },
+                onPurchaseCredits100 = {
+                    context.findActivity()?.let { viewModel.purchaseCredits100(it) }
+                },
+                onPurchaseCredits500 = {
+                    context.findActivity()?.let { viewModel.purchaseCredits500(it) }
+                },
+                onDismiss = viewModel::dismissTurnQuotaPaywall
+            )
+        }
     }
 }
 
@@ -642,7 +666,8 @@ private fun NarcistosTopBar(
     onOpenSettings: () -> Unit,
     onInterrupt: () -> Unit,
     onOpenHistorySidebar: () -> Unit = {},
-    onArchetypeSelected: (PhilosophicalArchetype) -> Unit = {}
+    onArchetypeSelected: (PhilosophicalArchetype) -> Unit = {},
+    onOpenTurnQuotaPaywall: () -> Unit = {}
 ) {
     val dialProfile = DialProfiles.forLevel(uiState.personalityDial)
     val arenaTint = arenaAccentColor(uiState.arenaRulesLevel)
@@ -1042,7 +1067,7 @@ private fun NarcistosTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.RecordVoiceOver,
-                            contentDescription = "Select Sherpa-ONNX Kokoro voice",
+                            contentDescription = "Select voice preset",
                             tint = CobaltJudo,
                             modifier = Modifier.size(13.dp)
                         )
@@ -1053,6 +1078,33 @@ private fun NarcistosTopBar(
                             color = CobaltJudo
                         )
                     }
+                }
+
+                val quotaProfile = uiState.colosseumProfile
+                val quotaColor = when {
+                    quotaProfile.isSubscribed -> AmberFallacy
+                    quotaProfile.remainingFreeTurnsToday <= 0 -> CrimsonAccent
+                    quotaProfile.remainingFreeTurnsToday <= 2 -> AmberFallacy
+                    else -> SageCalm
+                }
+                Surface(
+                    onClick = onOpenTurnQuotaPaywall,
+                    shape = RoundedCornerShape(12.dp),
+                    color = quotaColor.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, quotaColor.copy(alpha = 0.65f)),
+                    modifier = Modifier.testTag("daily_quota_chip")
+                ) {
+                    Text(
+                        text = if (quotaProfile.isSubscribed) {
+                            "PASS ∞"
+                        } else {
+                            "${quotaProfile.remainingFreeTurnsToday}/${quotaProfile.dailyFreeTurnsLimit} Free"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = quotaColor,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
             }
 
@@ -1079,7 +1131,11 @@ fun ChatInputDock(
     onSend: () -> Unit,
     onMicTap: () -> Unit,
     onToggleLiveConversation: () -> Unit,
-    onInterrupt: () -> Unit
+    onInterrupt: () -> Unit,
+    remainingFreeTurns: Int? = null,
+    dailyFreeLimit: Int = 8,
+    isPassSubscribed: Boolean = false,
+    onOpenTurnQuotaPaywall: () -> Unit = {}
 ) {
     val pulseTransition = rememberInfiniteTransition(label = "voice_mic_pulse")
     val pulseScale by pulseTransition.animateFloat(
@@ -1189,6 +1245,30 @@ fun ChatInputDock(
                         .weight(1f)
                         .testTag("live_status_text")
                 )
+
+                if (!canInterrupt && remainingFreeTurns != null) {
+                    val pillColor = when {
+                        isPassSubscribed -> AmberFallacy
+                        remainingFreeTurns <= 0 -> CrimsonAccent
+                        remainingFreeTurns <= 2 -> AmberFallacy
+                        else -> TextSecondary
+                    }
+                    Surface(
+                        onClick = onOpenTurnQuotaPaywall,
+                        shape = RoundedCornerShape(8.dp),
+                        color = ObsidianBg,
+                        border = BorderStroke(1.dp, pillColor.copy(alpha = 0.55f)),
+                        modifier = Modifier.testTag("dock_quota_pill")
+                    ) {
+                        Text(
+                            text = if (isPassSubscribed) "PASS ∞" else "$remainingFreeTurns/$dailyFreeLimit",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = pillColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
 
                 AnimatedVisibility(visible = canInterrupt) {
                     Button(

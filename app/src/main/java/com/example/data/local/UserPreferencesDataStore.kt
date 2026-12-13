@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.ai.NarcistosMode
@@ -51,6 +52,16 @@ enum class OrderActionStatus {
     INVALID_INPUT
 }
 
+sealed interface TurnConsumptionResult {
+    data class Allowed(
+        val usedFreeTurn: Boolean,
+        val spentCredits: Int,
+        val isUnlimitedPass: Boolean = false
+    ) : TurnConsumptionResult
+
+    data object Exhausted : TurnConsumptionResult
+}
+
 class UserPreferencesDataStore(private val context: Context) {
     private object Keys {
         val PERSONALITY_DIAL = intPreferencesKey("personality_dial")
@@ -81,6 +92,8 @@ class UserPreferencesDataStore(private val context: Context) {
         val XP_BOOST_TURNS = intPreferencesKey("xp_boost_turns")
         val INSIGHT_TOKENS = intPreferencesKey("insight_tokens")
         val CURRENT_ORDER_JSON = stringPreferencesKey("current_philosophical_order_json")
+        val DAILY_FREE_TURNS_USED = intPreferencesKey("daily_free_turns_used")
+        val DAILY_QUOTA_DAY_EPOCH = longPreferencesKey("daily_quota_day_epoch")
 
         // Legacy keys for seamless migration
         val LEGACY_COLISEUM_USERNAME = stringPreferencesKey("coliseum_username")
@@ -137,6 +150,13 @@ class UserPreferencesDataStore(private val context: Context) {
             ?: prefs[Keys.LEGACY_COLISEUM_CUSTOM_AXIOMS]
             ?: "[]"
         val customAxioms = parseCustomAxiomsJson(customJson)
+        val todayEpoch = System.currentTimeMillis() / MILLIS_PER_DAY
+        val storedDayEpoch = prefs[Keys.DAILY_QUOTA_DAY_EPOCH] ?: todayEpoch
+        val dailyTurnsUsed = if (storedDayEpoch == todayEpoch) {
+            (prefs[Keys.DAILY_FREE_TURNS_USED] ?: 0).coerceAtLeast(0)
+        } else {
+            0
+        }
 
         ColosseumProfile(
             username = username,
@@ -155,7 +175,9 @@ class UserPreferencesDataStore(private val context: Context) {
             insightTokens = insightTokens,
             isSubscribed = isPassSub,
             currentOrder = currentOrder,
-            customAxioms = customAxioms
+            customAxioms = customAxioms,
+            dailyFreeTurnsUsed = dailyTurnsUsed,
+            dailyFreeTurnsLimit = ColosseumProfile.DAILY_FREE_SPARRING_TURNS
         )
     }
 
@@ -176,6 +198,81 @@ class UserPreferencesDataStore(private val context: Context) {
         context.narcistosPrefs.edit { prefs ->
             val current = (prefs[Keys.CREDITS_BALANCE] ?: DEFAULT_STARTING_CREDITS).coerceAtLeast(0)
             prefs[Keys.CREDITS_BALANCE] = current + amount
+        }
+    }
+
+    suspend fun consumeTurnQuota(
+        spendCreditsIfNeeded: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): TurnConsumptionResult {
+        var result: TurnConsumptionResult = TurnConsumptionResult.Exhausted
+        context.narcistosPrefs.edit { prefs ->
+            val isPassSub = prefs[Keys.IS_PASS_SUBSCRIBED] ?: false
+            if (isPassSub) {
+                result = TurnConsumptionResult.Allowed(
+                    usedFreeTurn = false,
+                    spentCredits = 0,
+                    isUnlimitedPass = true
+                )
+                return@edit
+            }
+
+            val todayEpoch = nowMs / MILLIS_PER_DAY
+            val storedDayEpoch = prefs[Keys.DAILY_QUOTA_DAY_EPOCH] ?: todayEpoch
+            val usedToday = if (storedDayEpoch == todayEpoch) {
+                (prefs[Keys.DAILY_FREE_TURNS_USED] ?: 0).coerceAtLeast(0)
+            } else {
+                0
+            }
+            prefs[Keys.DAILY_QUOTA_DAY_EPOCH] = todayEpoch
+
+            if (usedToday < ColosseumProfile.DAILY_FREE_SPARRING_TURNS) {
+                prefs[Keys.DAILY_FREE_TURNS_USED] = usedToday + 1
+                result = TurnConsumptionResult.Allowed(
+                    usedFreeTurn = true,
+                    spentCredits = 0,
+                    isUnlimitedPass = false
+                )
+                return@edit
+            }
+
+            prefs[Keys.DAILY_FREE_TURNS_USED] = usedToday
+            if (spendCreditsIfNeeded) {
+                val currentCredits = (prefs[Keys.CREDITS_BALANCE] ?: DEFAULT_STARTING_CREDITS).coerceAtLeast(0)
+                if (currentCredits >= ColosseumProfile.CREDIT_COST_PER_EXTRA_TURN) {
+                    prefs[Keys.CREDITS_BALANCE] = currentCredits - ColosseumProfile.CREDIT_COST_PER_EXTRA_TURN
+                    result = TurnConsumptionResult.Allowed(
+                        usedFreeTurn = false,
+                        spentCredits = ColosseumProfile.CREDIT_COST_PER_EXTRA_TURN,
+                        isUnlimitedPass = false
+                    )
+                    return@edit
+                }
+            }
+
+            result = TurnConsumptionResult.Exhausted
+        }
+        return result
+    }
+
+    suspend fun refundTurnQuota(
+        consumed: TurnConsumptionResult.Allowed,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (consumed.isUnlimitedPass) return
+        context.narcistosPrefs.edit { prefs ->
+            if (consumed.usedFreeTurn) {
+                val todayEpoch = nowMs / MILLIS_PER_DAY
+                val storedDayEpoch = prefs[Keys.DAILY_QUOTA_DAY_EPOCH] ?: todayEpoch
+                if (storedDayEpoch == todayEpoch) {
+                    val used = (prefs[Keys.DAILY_FREE_TURNS_USED] ?: 0).coerceAtLeast(0)
+                    prefs[Keys.DAILY_FREE_TURNS_USED] = (used - 1).coerceAtLeast(0)
+                }
+            }
+            if (consumed.spentCredits > 0) {
+                val currentCredits = (prefs[Keys.CREDITS_BALANCE] ?: DEFAULT_STARTING_CREDITS).coerceAtLeast(0)
+                prefs[Keys.CREDITS_BALANCE] = currentCredits + consumed.spentCredits
+            }
         }
     }
 
@@ -600,5 +697,6 @@ class UserPreferencesDataStore(private val context: Context) {
 
     companion object {
         const val DEFAULT_STARTING_CREDITS = 50
+        const val MILLIS_PER_DAY = 86_400_000L
     }
 }

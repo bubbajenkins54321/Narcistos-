@@ -22,6 +22,9 @@ android {
     versionName = "6.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    ndk {
+      abiFilters += listOf("arm64-v8a", "x86_64")
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -78,12 +81,18 @@ android {
       }
     }
   }
+  sourceSets {
+    getByName("main") {
+      // Excluded from the base APK/AAB to keep binary well under Play's 200 MB limit and avoid emulator install stalls.
+      assets.setSrcDirs(emptyList<String>())
+    }
+  }
   androidResources {
     noCompress += listOf("onnx", "bin", "txt")
   }
   packaging {
     jniLibs {
-      useLegacyPackaging = true
+      useLegacyPackaging = false
     }
   }
   dependenciesInfo {
@@ -340,5 +349,5 @@ val downloadSherpaOnnxAar = tasks.register("downloadSherpaOnnxAar") {
 }
 
 tasks.named("preBuild").configure {
-  dependsOn(extractKokoroAssets, extractZipformerAsrAssets, downloadSherpaOnnxAar)
+  dependsOn(downloadSherpaOnnxAar)
 }
