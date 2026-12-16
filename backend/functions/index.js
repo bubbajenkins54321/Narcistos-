@@ -9,13 +9,13 @@ initializeApp();
 const groqApiKey = defineSecret("GROQ_API_KEY");
 const openRouterApiKey = defineSecret("OPENROUTER_API_KEY");
 const vercelAiGatewayApiKey = defineSecret("VERCEL_AI_GATEWAY_API_KEY");
-const edenAiApiKey = defineSecret("EDENAI_API_KEY");
+const openAiApiKey = defineSecret("OPENAI_API_KEY");
 const playServiceAccountJson = defineSecret("PLAY_SERVICE_ACCOUNT_JSON");
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const VERCEL_AI_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
-const EDENAI_URL = "https://api.edenai.run/v3/chat/completions";
+const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 const ANDROID_PUBLISHER_SCOPE = "https://www.googleapis.com/auth/androidpublisher";
 const DEFAULT_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -165,7 +165,7 @@ async function verifyAppCheckHeader(req, res) {
 exports.narcistosAiProxy = onRequest(
   {
     region: "us-west2",
-    secrets: [groqApiKey, openRouterApiKey, vercelAiGatewayApiKey, edenAiApiKey],
+    secrets: [groqApiKey, openRouterApiKey, vercelAiGatewayApiKey, openAiApiKey],
     timeoutSeconds: 60,
     memory: "256MiB",
   },
@@ -236,10 +236,10 @@ exports.narcistosAiProxy = onRequest(
       endpoint = VERCEL_AI_URL;
       apiKey = vercelAiGatewayApiKey.value();
       model = "openai/gpt-4o-mini";
-    } else if (provider === "edenai") {
-      endpoint = EDENAI_URL;
-      apiKey = edenAiApiKey.value();
-      model = "openai/gpt-4o-mini";
+    } else if (provider === "openai") {
+      endpoint = OPENAI_URL;
+      apiKey = openAiApiKey.value();
+      model = "gpt-4o-mini";
     } else {
       res.status(400).json({ error: "Unsupported provider" });
       return;

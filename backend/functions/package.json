@@ -1,7 +1,7 @@
 {
   "name": "narcistos-ai-proxy",
   "version": "1.0.0",
-  "description": "Firebase Cloud Functions proxy for Narcistos EdenAI and OpenRouter requests protected by Firebase App Check.",
+  "description": "Firebase Cloud Functions proxy for Cynical Sage (Groq, OpenRouter, Vercel AI Gateway, OpenAI) and Google Play verification protected by Firebase App Check.",
   "main": "index.js",
   "engines": {
     "node": "20"

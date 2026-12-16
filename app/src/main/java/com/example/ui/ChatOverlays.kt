@@ -1026,6 +1026,52 @@ fun SettingsSheetContent(
             )
         }
 
+        Surface(
+            color = ObsidianElevated,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, CobaltJudo.copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_gateway_cascade_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "AI GATEWAY CASCADE",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Black,
+                    color = CobaltJudo
+                )
+                Text(
+                    text = "1. Groq -> 2. OpenRouter -> 3. Vercel AI -> 4. OpenAI -> 5. Gemini (Firebase AI Logic)",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                val configuredGateways = com.example.data.ai.NarcistosAiClient.configuredClientGateways()
+                Text(
+                    text = if (configuredGateways.isNotEmpty()) {
+                        "Secrets Panel Active: ${configuredGateways.joinToString(", ")} • Proxy & Gemini standby"
+                    } else {
+                        "Secrets Panel: None set • App Check Proxy & Keyless Gemini active"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (configuredGateways.isNotEmpty()) SageCalm else TextSecondary
+                )
+                Text(
+                    text = if (uiState.colosseumProfile.isSubscribed) {
+                        "Tier: Monthly Pass Priority • 60 req / 10 min gateway burst"
+                    } else {
+                        "Tier: Free (${uiState.colosseumProfile.remainingFreeTurnsToday}/${uiState.colosseumProfile.dailyFreeTurnsLimit} turns left today)"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (uiState.colosseumProfile.isSubscribed) AmberFallacy else TextSecondary
+                )
+            }
+        }
+
         OutlinedButton(
             onClick = onOpenPrivacyInfo,
             border = BorderStroke(1.dp, ObsidianBorder),
@@ -1129,7 +1175,7 @@ fun PrivacyAndPlayInfoDialog(
                     color = CobaltJudo
                 )
                 Text(
-                    text = "Debate prompts are attested via Firebase App Check and routed over encrypted HTTPS through Cynical Sage's Cloud Function proxy (Groq, OpenRouter, Vercel AI, Eden AI) with automatic Gemini fallback. Zero third-party API keys are stored in the app binary.",
+                    text = "Debate prompts route through Groq, OpenRouter, Vercel AI, and OpenAI (via your configured gateway secrets or App Check Cloud Proxy) with automatic keyless Gemini fallback via Firebase AI Logic.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )

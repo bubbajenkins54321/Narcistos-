@@ -13,7 +13,7 @@ These Firebase Cloud Functions keep all gateway API keys and Play Developer cred
 | `GROQ_API_KEY` | Tier 1 ultra-fast inference (`llama-3.3-70b-versatile`) |
 | `OPENROUTER_API_KEY` | Tier 2 fallback (`meta-llama/llama-3.3-70b-instruct:free`) |
 | `VERCEL_AI_GATEWAY_API_KEY` | Tier 3 fallback (`https://ai-gateway.vercel.sh/v1/chat/completions`, `openai/gpt-4o-mini`) |
-| `EDENAI_API_KEY` | Tier 4 fallback (`https://api.edenai.run/v3/chat/completions`, `openai/gpt-4o-mini`) |
+| `OPENAI_API_KEY` | Tier 4 fallback (`https://api.openai.com/v1/chat/completions`, `gpt-4o-mini`) |
 | `PLAY_SERVICE_ACCOUNT_JSON` | Full JSON key for a GCP Service Account linked to Google Play Console (`androidpublisher` v3 receipt & subscription verification) |
 
 ## Setup & Deploy
@@ -29,7 +29,7 @@ These Firebase Cloud Functions keep all gateway API keys and Play Developer cred
    firebase functions:secrets:set GROQ_API_KEY
    firebase functions:secrets:set OPENROUTER_API_KEY
    firebase functions:secrets:set VERCEL_AI_GATEWAY_API_KEY
-   firebase functions:secrets:set EDENAI_API_KEY
+   firebase functions:secrets:set OPENAI_API_KEY
    ```
 4. Configure Google Play receipt verification (`PLAY_SERVICE_ACCOUNT_JSON`):
    - In Google Cloud Console (`gmp-demo-project-046856477`), enable **Google Play Android Developer API** (`androidpublisher.googleapis.com`).

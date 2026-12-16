@@ -429,13 +429,13 @@ class ExampleRobolectricTest {
         assertEquals("OpenRouter", secondResult.gatewayProvider)
         assertEquals(listOf("groq", "openrouter"), callsSecond)
 
-        // 3. Groq fails, OpenRouter fails -> Vercel AI succeeds (skips Eden AI & Gemini)
+        // 3. Groq fails, OpenRouter fails -> Vercel AI succeeds (skips OpenAI & Gemini)
         val callsVercel = mutableListOf<String>()
         val vercelClient = NarcistosAiClient(
             groqCaller = { callsVercel += "groq"; null },
             openRouterCaller = { callsVercel += "openrouter"; error("OpenRouter 429") },
             vercelAiCaller = { callsVercel += "vercel"; validJson("From Vercel AI") },
-            edenAiCaller = { callsVercel += "edenai"; validJson("From Eden AI") },
+            openAiCaller = { callsVercel += "openai"; validJson("From OpenAI") },
             geminiCaller = { callsVercel += "gemini"; validJson("From Gemini") }
         )
         val vercelResult = vercelClient.evaluateTurn(
@@ -451,16 +451,16 @@ class ExampleRobolectricTest {
         assertEquals("Vercel AI", vercelResult.gatewayProvider)
         assertEquals(listOf("groq", "openrouter", "vercel"), callsVercel)
 
-        // 4. Groq, OpenRouter, Vercel AI fail -> Eden AI succeeds (skips Gemini)
-        val callsEden = mutableListOf<String>()
-        val edenClient = NarcistosAiClient(
-            groqCaller = { callsEden += "groq"; null },
-            openRouterCaller = { callsEden += "openrouter"; null },
-            vercelAiCaller = { callsEden += "vercel"; error("Vercel timeout") },
-            edenAiCaller = { callsEden += "edenai"; validJson("From Eden AI") },
-            geminiCaller = { callsEden += "gemini"; validJson("From Gemini") }
+        // 4. Groq, OpenRouter, Vercel AI fail -> OpenAI succeeds (skips Gemini)
+        val callsOpenAi = mutableListOf<String>()
+        val openAiClient = NarcistosAiClient(
+            groqCaller = { callsOpenAi += "groq"; null },
+            openRouterCaller = { callsOpenAi += "openrouter"; null },
+            vercelAiCaller = { callsOpenAi += "vercel"; error("Vercel timeout") },
+            openAiCaller = { callsOpenAi += "openai"; validJson("From OpenAI") },
+            geminiCaller = { callsOpenAi += "gemini"; validJson("From Gemini") }
         )
-        val edenResult = edenClient.evaluateTurn(
+        val openAiResult = openAiClient.evaluateTurn(
             userMessage = "Test premise",
             recentHistory = emptyList(),
             currentArenaLevel = 1,
@@ -469,9 +469,9 @@ class ExampleRobolectricTest {
             mode = NarcistosMode.ARENA_SPARRING,
             unfilteredLanguage = false
         )
-        assertEquals("From Eden AI", edenResult.reply)
-        assertEquals("Eden AI", edenResult.gatewayProvider)
-        assertEquals(listOf("groq", "openrouter", "vercel", "edenai"), callsEden)
+        assertEquals("From OpenAI", openAiResult.reply)
+        assertEquals("OpenAI", openAiResult.gatewayProvider)
+        assertEquals(listOf("groq", "openrouter", "vercel", "openai"), callsOpenAi)
 
         // 5. All four gateways fail or return invalid JSON -> Gemini fallback succeeds
         val callsThird = mutableListOf<String>()
@@ -479,7 +479,7 @@ class ExampleRobolectricTest {
             groqCaller = { callsThird += "groq"; null },
             openRouterCaller = { callsThird += "openrouter"; "not valid json" },
             vercelAiCaller = { callsThird += "vercel"; null },
-            edenAiCaller = { callsThird += "edenai"; null },
+            openAiCaller = { callsThird += "openai"; null },
             geminiCaller = { callsThird += "gemini"; validJson("From Gemini") }
         )
         val thirdResult = thirdClient.evaluateTurn(
@@ -493,7 +493,7 @@ class ExampleRobolectricTest {
         )
         assertEquals("From Gemini", thirdResult.reply)
         assertEquals("Gemini", thirdResult.gatewayProvider)
-        assertEquals(listOf("groq", "openrouter", "vercel", "edenai", "gemini"), callsThird)
+        assertEquals(listOf("groq", "openrouter", "vercel", "openai", "gemini"), callsThird)
     }
 
     @Test
@@ -703,7 +703,7 @@ class ExampleRobolectricTest {
             groqCaller = { error("Groq offline") },
             openRouterCaller = { error("OpenRouter offline") },
             vercelAiCaller = { error("Vercel AI offline") },
-            edenAiCaller = { error("EdenAI offline") },
+            openAiCaller = { error("OpenAI offline") },
             geminiCaller = { error("Gemini offline") }
         )
         val viewModel = com.example.ui.SparringViewModel(
@@ -813,7 +813,7 @@ class ExampleRobolectricTest {
             sttAssetPresenceProvider = { false }
         )
         val slowClient = NarcistosAiClient(
-            edenAiCaller = {
+            openAiCaller = {
                 kotlinx.coroutines.delay(5_000L)
                 """
                 {
@@ -1546,5 +1546,63 @@ class ExampleRobolectricTest {
 
         composeTestRule.onNodeWithTag("quota_dismiss_button").performClick()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun `direct BuildConfig API keys route across Groq, OpenRouter, Vercel AI, OpenAI endpoints before Gemini`() = runTest {
+        val validJson = { reply: String ->
+            """
+            {
+              "arena_delta": 0,
+              "definite_redirect": false,
+              "detected_fallacies": [],
+              "is_repetition": false,
+              "judo_technique": "Direct Gateway",
+              "steelman": null,
+              "reply": "$reply"
+            }
+            """.trimIndent()
+        }
+
+        val hitUrls = mutableListOf<String>()
+        val client = NarcistosAiClient(
+            proxyEndpointUrlProvider = { null },
+            groqApiKeyProvider = { "gsk_test_key" },
+            openRouterApiKeyProvider = { "or_test_key" },
+            vercelApiKeyProvider = { "vck_test_key" },
+            openAiApiKeyProvider = { "sk_test_openai_key" },
+            directGatewayTransport = { endpointUrl, apiKey, _, _, _, _ ->
+                hitUrls += "$endpointUrl|$apiKey"
+                when (endpointUrl) {
+                    NarcistosAiClient.GROQ_CHAT_URL -> null
+                    NarcistosAiClient.OPENROUTER_CHAT_URL -> null
+                    NarcistosAiClient.VERCEL_AI_CHAT_URL -> null
+                    else -> validJson("Direct OpenAI OK")
+                }
+            },
+            geminiCaller = { validJson("Gemini Standby") }
+        )
+
+        val result = client.evaluateTurn(
+            userMessage = "Test direct secrets routing",
+            recentHistory = emptyList(),
+            currentArenaLevel = 1,
+            turnsAtLevel = 0,
+            personalityDial = 3,
+            mode = NarcistosMode.ARENA_SPARRING,
+            unfilteredLanguage = false
+        )
+
+        assertEquals("Direct OpenAI OK", result.reply)
+        assertEquals("OpenAI", result.gatewayProvider)
+        assertEquals(
+            listOf(
+                "${NarcistosAiClient.GROQ_CHAT_URL}|gsk_test_key",
+                "${NarcistosAiClient.OPENROUTER_CHAT_URL}|or_test_key",
+                "${NarcistosAiClient.VERCEL_AI_CHAT_URL}|vck_test_key",
+                "${NarcistosAiClient.OPENAI_CHAT_URL}|sk_test_openai_key"
+            ),
+            hitUrls
+        )
     }
 }
